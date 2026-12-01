@@ -4,37 +4,34 @@
 // and layouts. A layout decides where the pots stand and paints the scenery behind them (the shelf is one), so
 // another arrangement is a new file under ./layouts, not a change here.
 import type { Actor, Ctx, GardenWorld, Goal, Spot, Spots } from './creatures/kit';
+import type { GardenPlant, PlantAppearance } from './growth';
+import type { DayPart } from './layouts/daylight';
 import type { GardenLayout, LayoutSlot } from './layouts/kit';
 import type { PlantKey } from './plants';
+import type { GardenArt } from './plants/maco/paint';
 
 import { CREATURES } from './creatures';
 import { between, clamp, TAU } from './creatures/kit';
+import { finalGrowthDays, gardenDay, MAX_STAGE, plantAppearance } from './growth';
+import { DAYLIGHT, dayPartAt } from './layouts/daylight';
+import { HANGING_SLOTS } from './layouts/kit';
 import { shelfLayout } from './layouts/shelf';
 import { PLANTS } from './plants';
-import type { DayPart } from './layouts/daylight';
-
-import { DAYLIGHT, dayPartAt } from './layouts/daylight';
+import { isMacoPlant } from './plants/maco/catalog';
+import { loadGardenArt } from './plants/maco/paint';
 import { paintPlant } from './plants/paint';
-import { POTS } from './pots';
-import { paintPot } from './pots/kit';
 import { paintShovelShape } from './tools/shovel';
 import { paintWateringCan } from './tools/wateringCan';
 
 export { newSeed } from './plants/paint';
+export { MAX_STAGE, type GardenPlant } from './growth';
 
 // Plant names and painters, one file per plant
 export const SPECIES = PLANTS;
 export type SpeciesKey = PlantKey;
 
-export const MAX_STAGE = 4;
 // Plant slots kept in the garden state; a layout shows some or all of them
 export const SLOT_COUNT = 11;
-
-export interface GardenPlant {
-  species: SpeciesKey;
-  stage: number; // 0 seed … 4 grown
-  seed: number; // keeps the plant's shape the same while it grows
-}
 
 // ── Scene ───────────────────────────────────────────────────────────────────────
 
@@ -52,6 +49,7 @@ export interface GardenSceneOptions {
   nightFilterId: string;
   getPlants: () => (GardenPlant | null)[];
   getDrops: () => number;
+  onSlotsChanged?: (slots: readonly LayoutSlot[]) => void;
   // Where the pots stand; the two-tier shelf when left out
   layout?: GardenLayout;
 }
@@ -62,7 +60,7 @@ export interface GardenScene {
   slotAt: (x: number, y: number) => number;
   slotAnchor: (index: number) => { x: number; y: number };
   pulse: (index: number) => void;
-  pour: (index: number, fromStage: number) => void;
+  pour: (index: number, before: PlantAppearance) => void;
   isPouring: () => boolean;
   dig: (index: number, onDone: () => void) => void;
   destroy: () => void;
@@ -71,6 +69,9 @@ export interface GardenScene {
 // Plant bitmaps span 130 plant pixels above the soil and the rest below it, room for hanging vines
 // Room below the soil for long vines hanging from the stand
 const PLANT_BITMAP_HEIGHT = 400;
+const PLANT_ART_SCALE = 0.66;
+
+type PlantVisual = { key: string; plantKey: string; bitmap: HTMLCanvasElement; art?: GardenArt };
 
 export function createGardenScene(canvas: HTMLCanvasElement, options: GardenSceneOptions): GardenScene {
   const ctx = canvas.getContext('2d')!;
@@ -80,6 +81,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   // Recomputed on resize: the layout's slots in paint order, and the same slots by plant index
   let slots: LayoutSlot[] = [];
   const slotByIndex = new Map<number, LayoutSlot>();
+  const roomForPot = new Map<number, number>();
   let dark = false;
   let badge = { primary: '#4A8C6A', onPrimary: '#FFFFFF' };
   let backdrop: HTMLCanvasElement | null = null;
@@ -92,9 +94,10 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   const POUR_MS = 1400;
   const pours: { toX: number; toY: number; start: number }[] = [];
   const pulses = new Map<number, number>();
-  const plantBitmaps = new Map<string, HTMLCanvasElement>();
-  // While a pour plays, the plant keeps showing its old stage until the water lands
-  const shownOverride = new Map<number, number>();
+  const plantBitmaps = new Map<number, PlantVisual>();
+  // While a pour plays, the plant keeps its previous shape and wilt until the water lands.
+  const shownOverride = new Map<number, PlantAppearance>();
+  let today = gardenDay();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const state = {
     get plants() {
@@ -109,7 +112,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   let lastCreatureTime = 0;
 
   const pixelRatio = () => window.devicePixelRatio || 1;
-  const shownStage = (index: number) => shownOverride.get(index) ?? state.plants[index]?.stage ?? 0;
+  const shownStage = (index: number) => shownOverride.get(index)?.stage ?? state.plants[index]?.stage ?? 0;
 
   function layer(): Layer {
     const ratio = pixelRatio();
@@ -134,7 +137,19 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     slots = layout.slots(width, height);
     slotByIndex.clear();
-    slots.forEach((slot) => slotByIndex.set(slot.index, slot));
+    roomForPot.clear();
+    const can = layout.canHome(width, height);
+    for (const slot of slots) {
+      slotByIndex.set(slot.index, slot);
+      const surface = slotSurface(slot);
+      let clearance = Math.abs(surface - can.y) < 12 ? Math.abs(can.x - slot.x) : Infinity;
+      for (const neighbor of slots) {
+        if (neighbor.index === slot.index || Math.abs(slotSurface(neighbor) - surface) > 1) continue;
+        clearance = Math.min(clearance, Math.abs(neighbor.x - slot.x));
+      }
+      roomForPot.set(slot.index, clearance * 0.88);
+    }
+    options.onSlotsChanged?.(slots);
     plantBitmaps.clear();
     foreground = null;
     buildBackdrop();
@@ -143,6 +158,26 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   // Only plant indices the layout places exist in this scene
   const slotOf = (index: number) => slotByIndex.get(index)!;
   const plantScaleOf = (index: number) => slotOf(index).plantScale ?? slotOf(index).scale;
+  const slotSurface = (slot: LayoutSlot) => slot.soilY + slot.pot.height * slot.scale;
+  const potScale = (slot: LayoutSlot, art: GardenArt) =>
+    HANGING_SLOTS.includes(slot.index)
+      ? (slot.pot.width * slot.pot.top * slot.scale) / (art.soil.rx * 2 + 6)
+      : Math.min(plantScaleOf(slot.index) * PLANT_ART_SCALE, (roomForPot.get(slot.index) ?? Infinity) / art.width);
+
+  // Keep illustrated feet on the shelf and hanging rims at their rope ends.
+  function soilYOf(slot: LayoutSlot, art = plantBitmaps.get(slot.index)?.art) {
+    if (!art || HANGING_SLOTS.includes(slot.index)) return slot.soilY;
+    return slotSurface(slot) - (art.footY - art.soil.cy) * potScale(slot, art);
+  }
+
+  function paintPotLayer(c: Ctx, image: HTMLImageElement, slot: LayoutSlot, art: GardenArt) {
+    const scale = potScale(slot, art);
+    c.save();
+    c.translate(slot.x, soilYOf(slot, art));
+    c.scale(scale * flip, scale);
+    c.drawImage(image, -art.soil.cx, -art.soil.cy, 160, 200);
+    c.restore();
+  }
   // -1 mirrors pots and plants so their painted highlights face a light on the right
   const flip = layout.lightFromRight ? -1 : 1;
 
@@ -167,12 +202,14 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     } else glowMap = null;
   }
 
-  function plantBitmap(index: number): HTMLCanvasElement {
+  function plantVisual(index: number): PlantVisual {
     const plant = state.plants[index]!;
-    const stage = shownStage(index);
-    const key = `${index}-${plant.species}-${stage}-${plant.seed}-${dark ? 'night' : dayPart}`;
-    const cached = plantBitmaps.get(key);
-    if (cached) return cached;
+    const { stage, growthDays, wilt } = shownOverride.get(index) ?? plantAppearance(plant, today);
+    const roundedWilt = Math.round(wilt * 20) / 20;
+    const plantKey = `${plant.species}-${plant.seed}`;
+    const key = `${plantKey}-${stage}-${growthDays}-${roundedWilt}-${dark ? 'night' : dayPart}`;
+    const cached = plantBitmaps.get(index);
+    if (cached?.key === key) return cached;
     // Painted at the size it is shown, so a plant scaled up in a large layout stays sharp
     const ratio = pixelRatio() * Math.max(1, plantScaleOf(index));
     const bitmap = document.createElement('canvas');
@@ -181,10 +218,28 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const c = bitmap.getContext('2d')!;
     c.scale(ratio, ratio);
     c.translate(100, 130);
-    paintPlant(c, plant.species, stage, plant.seed, slotOf(index).hangRoom);
-    if (!dark) rimLight(bitmap, ratio, DAYLIGHT[dayPart].rim);
-    plantBitmaps.set(key, bitmap);
-    return bitmap;
+    const slot = slotOf(index);
+    const entry: PlantVisual = { key, plantKey, bitmap };
+    if (cached?.plantKey === plantKey) {
+      entry.bitmap = cached.bitmap;
+      entry.art = cached.art;
+    }
+    plantBitmaps.set(index, entry);
+    if (!isMacoPlant(plant.species)) paintPlant(c, plant.species, stage, plant.seed, slot.hangRoom);
+    const rim = !dark ? DAYLIGHT[dayPart].rim : undefined;
+    void loadGardenArt(canvas.ownerDocument, plant.species, growthDays, roundedWilt, HANGING_SLOTS.includes(index))
+      .then((art) => {
+        if (plantBitmaps.get(index) !== entry) return;
+        if (art.plant) {
+          const scale = potScale(slot, art) / plantScaleOf(index);
+          c.drawImage(art.plant, -art.soil.cx * scale, -art.soil.cy * scale, 160 * scale, 200 * scale);
+        }
+        if (rim) rimLight(bitmap, ratio, rim);
+        entry.bitmap = bitmap;
+        entry.art = art;
+      })
+      .catch((error: unknown) => console.warn('Could not render garden plant', plant.species, error));
+    return entry;
   }
 
   // Depth from light: a warm rim along the edges that face the light (upper left in the plant's own drawing,
@@ -272,6 +327,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   function followClock(now: number) {
     if (now - lastClockCheck < 60000) return;
     lastClockCheck = now;
+    today = gardenDay();
     const part = dayPartAt(new Date());
     if (part === dayPart) return;
     dayPart = part;
@@ -297,16 +353,19 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     if ((cast || dark) && shadow) {
       c.save();
       c.globalAlpha = shadow.alpha;
-      for (const { index, x, soilY } of slots) {
+      for (const slot of slots) {
+        const { index, x } = slot;
         if (!state.plants[index]) continue;
+        const { art, bitmap } = plantVisual(index);
+        if (!art) continue;
         const offset = dark && layout.nightShadow ? layout.nightShadow(x, width, height) : cast!;
         const lift = digLift(index, now);
         c.save();
-        c.translate(x + lift.x, soilY + 0.5 - lift.y);
+        c.translate(x + lift.x, soilYOf(slot, art) + 0.5 - lift.y);
         c.rotate(lift.tilt + Math.sin(time * 1.1 + index) * 0.03);
         c.scale(plantScaleOf(index) * flip, plantScaleOf(index));
         c.drawImage(
-          shadowOf(plantBitmap(index)),
+          shadowOf(bitmap),
           -100 + offset.x * shadow.length,
           -130 + offset.y * shadow.length,
           200,
@@ -317,14 +376,16 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       c.restore();
     }
 
-    // Every slot has a pot; an empty one waits for a plant to be picked
-    for (const { index, x, soilY, scale, pot } of slots) {
-      c.save();
-      c.translate(x, soilY);
-      c.scale(scale * flip, scale);
-      paintPot(c, pot);
-      c.restore();
-      if (!state.plants[index]) continue;
+    for (const slot of slots) {
+      const { index, x } = slot;
+      if (!state.plants[index]) {
+        plantBitmaps.delete(index);
+        continue;
+      }
+      const { art, bitmap } = plantVisual(index);
+      if (!art) continue;
+      paintPotLayer(c, art.back, slot, art);
+      if (art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
       paintCreatures(c, time, index);
 
       const pulse = pulses.get(index) || 0;
@@ -332,12 +393,13 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       const lift = digLift(index, now);
       c.save();
       c.globalAlpha = lift.alpha;
-      c.translate(x + lift.x, soilY + 0.5 - lift.y);
+      c.translate(x + lift.x, soilYOf(slot, art) + 0.5 - lift.y);
       c.rotate(lift.tilt);
       c.rotate(Math.sin(time * 1.1 + index) * 0.03);
       c.scale(plantScaleOf(index) * grow * flip, plantScaleOf(index) * grow);
-      c.drawImage(plantBitmap(index), -100, -130, 200, PLANT_BITMAP_HEIGHT);
+      c.drawImage(bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
       c.restore();
+      if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
       if (pulse > 0) pulses.set(index, Math.max(0, pulse - 0.025));
     }
 
@@ -412,7 +474,8 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const plant = state.plants[index];
     const empty: Spots = { tops: [], flowers: [], inside: [], seeds: [] };
     if (!plant || shownStage(index) < 2) return empty;
-    const bitmap = plantBitmap(index);
+    const { bitmap, art } = plantVisual(index);
+    if (!art) return empty;
     const cachedSpots = plantSpotCache.get(bitmap);
     if (cachedSpots) return cachedSpots;
 
@@ -487,21 +550,23 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   // A perch moves with its plant's sway, so a landed insect rides the leaf.
   function spotWorld(index: number, spot: Spot, time: number) {
-    const { x, soilY } = slotOf(index);
+    const slot = slotOf(index);
+    const { x } = slot;
+    const art = plantBitmaps.get(index)?.art;
     // Rim spots are in pot pixels, every other spot in plant pixels
-    const scale = spot.rim ? slotOf(index).scale : plantScaleOf(index);
+    const scale = spot.rim && art ? potScale(slot, art) : plantScaleOf(index);
     const sway = Math.sin(time * 1.1 + index) * 0.03;
     const along = spot.dx * scale * flip,
       down = spot.dy * scale;
     return {
       x: x + along * Math.cos(sway) - down * Math.sin(sway),
-      y: soilY + 0.5 + along * Math.sin(sway) + down * Math.cos(sway),
+      y: soilYOf(slot, art) + 0.5 + along * Math.sin(sway) + down * Math.cos(sway),
       scale,
     };
   }
   function rimSpot(index: number): Spot {
-    const pot = slotOf(index).pot;
-    return { dx: between(-0.32, 0.32) * pot.width, dy: 1.2, rim: true };
+    const soil = plantBitmaps.get(index)?.art?.soil;
+    return { dx: between(-0.64, 0.64) * (soil?.rx ?? slotOf(index).pot.width / 2), dy: 1.2, rim: true };
   }
   function airPoint(): Goal {
     return { x: between(0.12, 0.88) * width, y: between(0.08, 0.5) * height };
@@ -680,7 +745,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     let found = -1,
       best = 40;
     for (const slot of slots) {
-      const distance = Math.hypot(x - slot.x, y - (slot.soilY - 14 * slot.scale));
+      if (!state.plants[slot.index]) continue;
+      const soilY = soilYOf(slot);
+      const art = plantBitmaps.get(slot.index)?.art;
+      const potDepth = art ? (art.footY - art.soil.cy) * potScale(slot, art) : 0;
+      const potCenter = soilY + potDepth / 2;
+      const distance = Math.hypot(x - slot.x, (y - potCenter) * (40 / Math.max(40, potDepth / 2)));
       if (distance < best) {
         best = distance;
         found = slot.index;
@@ -689,11 +759,13 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     return found;
   }
 
-  function pour(index: number, fromStage: number) {
+  function pour(index: number, before: PlantAppearance) {
     const plant = state.plants[index];
     if (!plant) return;
-    shownOverride.set(index, fromStage);
-    const { x, soilY, scale } = slotOf(index);
+    shownOverride.set(index, before);
+    const slot = slotOf(index);
+    const { x, scale } = slot;
+    const soilY = soilYOf(slot);
     // Tilted 0.7 rad, the spout tip sits 29px left and 5px above the can's base (times its scale).
     const spoutY = soilY - 40 * scale - 5 * canScale();
     pours.push({ toX: x + 29 * canScale(), toY: spoutY + 5 * canScale(), start: performance.now() });
@@ -746,7 +818,9 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
         job.onDone();
         continue;
       }
-      const { x, soilY, scale } = slotOf(index);
+      const slot = slotOf(index);
+      const { x, scale } = slot;
+      const soilY = soilYOf(slot);
       // Swoops in from the upper right, pushes into the soil, then levers the plant up and leaves
       const tipX = x + 12 * scale;
       const tipY = soilY + 4 * scale;
@@ -816,7 +890,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     slotAt,
     slotAnchor(index) {
       const slot = slotOf(index);
-      return { x: slot.x, y: slot.soilY };
+      return { x: slot.x, y: soilYOf(slot) };
     },
     pulse(index) {
       pulses.set(index, 0.5);
@@ -827,20 +901,38 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     destroy() {
       cancelAnimationFrame(frameId);
       timers.forEach(clearTimeout);
+      plantBitmaps.clear();
     },
   };
 }
 
 // Small preview of a grown plant in its pot, for the plant picker
-export function paintPlantPreview(target: HTMLCanvasElement, species: SpeciesKey, size: number) {
+export function paintPlantPreview(target: HTMLCanvasElement, species: SpeciesKey, size: number, hanging: boolean) {
   const ratio = window.devicePixelRatio || 1;
   target.width = size * ratio;
   target.height = size * ratio;
   const c = target.getContext('2d')!;
-  c.scale(ratio, ratio);
-  c.translate(size / 2, size * 0.6);
-  c.scale(size / 90, size / 90);
-  paintPot(c, POTS.terracotta);
-  c.translate(0, 0.5);
-  paintPlant(c, species, MAX_STAGE, 110);
+  const growthDays = isMacoPlant(species) ? finalGrowthDays(species) : 0;
+  void loadGardenArt(target.ownerDocument, species, growthDays, 0, hanging)
+    .then((art) => {
+      c.setTransform(
+        (ratio * size) / 200,
+        0,
+        0,
+        (ratio * size) / 200,
+        size * ratio * 0.1,
+        ((198 - art.footY) * size * ratio) / 200,
+      );
+      c.drawImage(art.back, 0, 0, 160, 200);
+      if (art.potBehindPlant) c.drawImage(art.front, 0, 0, 160, 200);
+      if (art.plant) c.drawImage(art.plant, 0, 0, 160, 200);
+      else if (!isMacoPlant(species)) {
+        c.save();
+        c.translate(art.soil.cx, art.soil.cy);
+        paintPlant(c, species, MAX_STAGE, 110, 45);
+        c.restore();
+      }
+      if (!art.potBehindPlant) c.drawImage(art.front, 0, 0, 160, 200);
+    })
+    .catch((error: unknown) => console.warn('Could not render garden preview', species, error));
 }

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } f
 import { useGarden } from '@/composables/useGarden';
 
 import type { GardenScene, SpeciesKey } from './gardenScene';
+import type { LayoutSlot } from './layouts/kit';
 
 import { useTheme } from 'vuetify';
 
@@ -31,6 +32,8 @@ const theme = useTheme();
 const wrap = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
 const scene = shallowRef<GardenScene>();
+const visibleSlots = shallowRef<readonly LayoutSlot[]>([]);
+const emptySlots = computed(() => visibleSlots.value.filter(({ index }) => !plants.value[index]));
 // The night tint is an SVG colour matrix; each garden needs its own filter id
 const nightFilterId = `garden-night-${useId()}`;
 
@@ -71,7 +74,7 @@ const choose = (species: SpeciesKey) => {
 
 // Previews are painted once per picker open, after the canvases mount
 const paintPreview = (el: unknown, species: SpeciesKey) => {
-  if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44);
+  if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44, HANGING_SLOTS.includes(pickerSlot.value));
 };
 
 // ── Taps: empty pot → pick a plant; growing plant → water; grown plant → double-click to replant ──
@@ -85,27 +88,30 @@ const onClick = (event: MouseEvent) => {
   const index = slotFromEvent(event);
   if (index < 0 || !scene.value) return;
   const target = plants.value[index];
-  if (!target) {
-    openPicker(index);
-    return;
-  }
+  if (!target) return;
 
   const info = SPECIES[target.species];
+  const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}.`;
   if (target.stage >= MAX_STAGE) {
     scene.value.pulse(index);
-    say(`${info.name} ${info.done}. Double-click to plant something new.`);
+    say(`${grownMessage} Double-click to plant something new.`);
     return;
   }
   if (scene.value.isPouring()) return;
 
-  const fromStage = water(index);
-  if (fromStage === null) {
+  const result = water(index);
+  if (result.status === 'watered-today') {
+    say(`${info.name} has already been watered today.`);
+    return;
+  }
+  if (result.status === 'no-water') {
     scene.value.pulse(index);
     say('Out of water. Log something to get another drop.');
     return;
   }
-  scene.value.pour(index, fromStage);
-  if (fromStage + 1 === MAX_STAGE) say(`${info.name} ${info.done}.`);
+  if (result.status !== 'watered') return;
+  scene.value.pour(index, result.before);
+  if (result.next.stage === MAX_STAGE) say(grownMessage);
 };
 
 const onDoubleClick = (event: MouseEvent) => {
@@ -137,6 +143,7 @@ const mountScene = () => {
     nightFilterId,
     getPlants: () => plants.value,
     getDrops: () => drops.value,
+    onSlotsChanged: (slots) => (visibleSlots.value = slots),
     layout: layoutOption.value.create(),
   });
   scene.value.setTheme(sceneTheme.value);
@@ -154,7 +161,7 @@ onBeforeUnmount(() => {
 });
 
 const ariaLabel = computed(
-  () => `Garden. ${drops.value} ${drops.value === 1 ? 'drop' : 'drops'} of water ready. Tap a pot to plant or water.`,
+  () => `Garden. ${drops.value} ${drops.value === 1 ? 'drop' : 'drops'} of water ready. Tap a plant to water it.`,
 );
 </script>
 
@@ -174,6 +181,17 @@ const ariaLabel = computed(
       :aria-label="ariaLabel"
       @click="onClick"
       @dblclick="onDoubleClick"
+    />
+
+    <!-- Add plant buttons -->
+    <button
+      v-for="slot in emptySlots"
+      :key="slot.index"
+      type="button"
+      class="garden-empty-slot"
+      :style="{ left: slot.x + 'px', top: slot.soilY + 'px' }"
+      :aria-label="`Add plant to slot ${slot.index + 1}`"
+      @click="openPicker(slot.index)"
     />
 
     <!-- Latest message, over the wall -->
@@ -220,6 +238,38 @@ const ariaLabel = computed(
   touch-action: manipulation;
 }
 
+.garden-empty-slot {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  color: rgb(var(--v-theme-on-surface));
+  background: rgba(var(--v-theme-surface), 0.38);
+  cursor: pointer;
+}
+
+.garden-empty-slot:hover,
+.garden-empty-slot:focus-visible {
+  background: rgba(var(--v-theme-surface), 0.7);
+}
+
+.garden-empty-slot::before,
+.garden-empty-slot::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.garden-empty-slot::after {
+  transform: rotate(90deg);
+}
+
 .garden-status {
   position: absolute;
   top: 8px;
@@ -238,6 +288,8 @@ const ariaLabel = computed(
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
 }
 
 .picker-item {

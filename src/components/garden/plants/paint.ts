@@ -1,7 +1,6 @@
-import type { PlantKey } from './index';
 import type { Ctx } from './kit';
 
-import { PLANTS } from './index';
+import { CANVAS_PLANTS } from './index';
 
 // Paints a plant at a growth stage, origin at the soil centre. Stage 0 is a bare seed tag.
 
@@ -28,12 +27,12 @@ function plantTag(c: Ctx) {
 }
 
 // room: plant pixels free below the soil line, for vines that hang over the pot
-export function paintPlant(c: Ctx, species: PlantKey, stage: number, seed: number, room = 40) {
+export function paintPlant(c: Ctx, species: keyof typeof CANVAS_PLANTS, stage: number, seed: number, room = 40) {
   if (stage === 0) {
     plantTag(c);
     return;
   }
-  const plant = PLANTS[species];
+  const plant = CANVAS_PLANTS[species];
   const size = plant.size ?? 1;
   c.save();
   c.scale(size, size);

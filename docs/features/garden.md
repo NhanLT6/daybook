@@ -10,8 +10,8 @@ Exit fullscreen or Escape restores the UI; leaving the page resets this transien
 
 | Folder | What | Contract |
 |---|---|---|
-| `plants/` | Species, painted per growth stage 1–4 | `Plant` in `plants/kit.ts`; `paintPlant` in `plants/paint.ts` adds the seed tag |
-| `pots/` | Pot shapes and colours | `Pot` + `paintPot` in `pots/kit.ts` |
+| `plants/` | Maco SVG and Daybook Canvas species | `plants/maco/` contains the SVG renderer; `plants/paint.ts` paints Daybook-only foliage |
+| `pots/` | Layout dimensions | The scene uses the illustrated Maco pot paired with each species |
 | `creatures/` | Insects, seeds | `Creature` + `GardenWorld` in `creatures/kit.ts` |
 | `tools/` | Watering can, trowel | plain paint functions |
 | `layouts/` | Where pots stand + scenery behind them | `GardenLayout` / `LayoutSlot` in `layouts/kit.ts` |
@@ -20,7 +20,13 @@ Exit fullscreen or Escape restores the UI; leaving the page resets this transien
 `gardenScene.ts` is the engine: frame loop, plant bitmaps, landing spots, water, digging, night tint. It never
 knows about a shelf; it asks its `layout` (default `shelfLayout`).
 
-A new plant starts at stage 1 (seedling with its tag), not 0 (bare soil).
+A new plant starts as a seedling. Empty slots show a translucent add button instead of an illustrated pot.
+
+## Maco plants and pots
+
+- Daybook pairs every species with an illustrated Maco pot. The picker uses the same pair as the scene. Hanging plants have pots sized to meet the stand's ropes.
+- The browser loads Maco's SVG engine when it needs to draw. The scene aligns the pot's illustrated foot to the shelf and uses the soil opening to position the plant and the watering animation.
+- The six matching Daybook species keep their saved keys and progress. Maco plants take one drop per day and reach full foliage after 21 watering days. Flowers and other species-specific growth can follow. A growing plant gets one missed day before wilting and recovers when watered. Daybook-only foliage keeps its original stages.
 
 ## Layouts
 - A slot carries the **plant index** in the garden state, so the same plant shows in every layout that places
@@ -53,7 +59,7 @@ A new plant starts at stage 1 (seedling with its tag), not 0 (bare soil).
   Other plants keep `paintLeaf`. From the left: a
   low wooden cabinet (`decor/cabinet.ts`, 0.75 scale) with an espresso machine (`DECOR`), the shelf
   (`shelfLayout`), then the tall hanging stand (`decor/stand.ts`, the shelf's own `paintFrame`) with two hanging
-  bowls (slots 9 and 10, `HANGING_SLOTS`, only `trails` plants). The galvanised can rests on the shelf's bottom tier, which has four spots: three pots and the can (`canSpot`). Floor
+  slots (9 and 10, `HANGING_SLOTS`, only `trails` plants). The galvanised can rests on the shelf's bottom tier, which has four spots: three plants and the can (`canSpot`). Floor
   boards are all one length, each row's joints a third of a board on (a steady stagger). Narrow screens get the
   shelf alone, still lit from the right.
   Plants are drawn bigger than their pots (`LayoutSlot.plantScale`, shelf `PLANT_GROW` 1.15). Pothos' fullness is
