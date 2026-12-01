@@ -1,18 +1,17 @@
 import { computed } from 'vue';
 
-import { MAX_STAGE, newSeed, SLOT_COUNT } from '@/components/garden/gardenScene';
+import { newSeed, SLOT_COUNT } from '@/components/garden/gardenScene';
+import { gardenDay, waterPlant } from '@/components/garden/growth';
+import { isMacoPlant } from '@/components/garden/plants/maco/catalog';
 
 import type { GardenPlant, SpeciesKey } from '@/components/garden/gardenScene';
 
 import { useStorage } from '@vueuse/core';
 
-import dayjs from 'dayjs';
-
-import { isoDateFormat } from '@/common/DateFormat';
 import { storageKeys } from '@/common/storageKeys';
 
 // Each new log item gives one drop. The can holds at most 5, and at most 5 come in per day, so logging extra
-// entries never buys growth. Nothing wilts and skipped days cost nothing. A day that starts before any log
+// entries never buys extra drops. A day that starts before any log
 // gets one free drop (part of the day's 5), so a morning visit can water before the evening's logging.
 export const DROP_CAP = 5;
 const DAILY_DROPS = 5;
@@ -41,7 +40,7 @@ export function useGarden() {
 
   // Starts the day's count on the first drop of a new day. Returns whether a new day began
   const startDay = () => {
-    const today = dayjs().format(isoDateFormat);
+    const today = gardenDay();
     if (state.value.earnedDay === today) return false;
     state.value.earnedDay = today;
     state.value.earnedToday = 0;
@@ -63,21 +62,22 @@ export function useGarden() {
 
   // A new plant starts as a seedling (stage 1): stage 0 is bare soil, which made planting look like nothing happened
   const plant = (index: number, species: SpeciesKey) => {
-    state.value.plants[index] = { species, stage: 1, seed: newSeed() };
+    const planted: GardenPlant = { species, stage: 1, seed: newSeed() };
+    if (isMacoPlant(species)) planted.care = { growthDays: 0, wateredOn: gardenDay(), wilt: 0 };
+    state.value.plants[index] = planted;
   };
 
   const clear = (index: number) => {
     state.value.plants[index] = null;
   };
 
-  // One drop grows the plant one stage. Returns the stage it had before, or null when nothing was poured
-  const water = (index: number): number | null => {
-    const target = state.value.plants[index];
-    if (!target || target.stage >= MAX_STAGE || state.value.drops <= 0) return null;
-    const fromStage = target.stage;
-    target.stage += 1;
-    state.value.drops -= 1;
-    return fromStage;
+  const water = (index: number) => {
+    const result = waterPlant(state.value.plants[index], state.value.drops, gardenDay());
+    if (result.status === 'watered') {
+      state.value.plants[index] = result.next;
+      state.value.drops -= 1;
+    }
+    return result;
   };
 
   return { plants, drops, earnDrops, claimDailyDrop, plant, clear, water };
