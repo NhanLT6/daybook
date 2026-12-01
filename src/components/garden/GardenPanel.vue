@@ -84,21 +84,27 @@ const onClick = (event: MouseEvent) => {
   }
 
   const info = SPECIES[target.species];
+  const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}.`;
   if (target.stage >= MAX_STAGE) {
     scene.value.pulse(index);
-    say(`${info.name} ${info.done}. Double-click to plant something new.`);
+    say(`${grownMessage} Double-click to plant something new.`);
     return;
   }
   if (scene.value.isPouring()) return;
 
-  const fromStage = water(index);
-  if (fromStage === null) {
+  const result = water(index);
+  if (result.status === 'watered-today') {
+    say(`${info.name} has already been watered today.`);
+    return;
+  }
+  if (result.status === 'no-water') {
     scene.value.pulse(index);
     say('Out of water. Log something to get another drop.');
     return;
   }
-  scene.value.pour(index, fromStage);
-  if (fromStage + 1 === MAX_STAGE) say(`${info.name} ${info.done}.`);
+  if (result.status !== 'watered') return;
+  scene.value.pour(index, result.before);
+  if (result.next.stage === MAX_STAGE) say(grownMessage);
 };
 
 const onDoubleClick = (event: MouseEvent) => {
@@ -225,6 +231,8 @@ const ariaLabel = computed(
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 2px;
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
 }
 
 .picker-item {

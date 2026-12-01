@@ -5,7 +5,7 @@ Canvas 2D mini game at the bottom of Insights. Everything it paints lives in its
 
 | Folder | What | Contract |
 |---|---|---|
-| `plants/` | Species, painted per growth stage 1–4 | `Plant` in `plants/kit.ts`; `paintPlant` in `plants/paint.ts` adds the seed tag |
+| `plants/` | Maco SVG plants and Daybook Canvas species | `plants/maco/` contains the Maco renderer and catalog; `plants/paint.ts` paints Daybook-only plants |
 | `pots/` | Pot shapes and colours | `Pot` + `paintPot` in `pots/kit.ts` |
 | `creatures/` | Insects, seeds | `Creature` + `GardenWorld` in `creatures/kit.ts` |
 | `tools/` | Watering can, trowel | plain paint functions |
@@ -13,6 +13,14 @@ Canvas 2D mini game at the bottom of Insights. Everything it paints lives in its
 
 `gardenScene.ts` is the engine: frame loop, plant bitmaps, landing spots, water, digging, night tint. It never
 knows about a shelf; it asks its `layout` (default `shelfLayout`).
+
+## Maco plants
+
+- The Maco renderer comes from `plant-your-habit` at `650c1e8`. Daybook draws its plant SVG onto a cached Canvas bitmap and uses its existing pots, watering animation and creature landing spots. The picker and both garden layouts use the same art.
+- The browser loads the renderer when it first draws a Maco plant. `plants/maco/timing.ts` holds the renderer's growth milestones for the watering rules, and `growth.test.ts` checks that the values match.
+- Existing keys for snake plant, prickly pear, bird of paradise, echeveria, desert rose and pitcher plant now use the Maco art. Their saved growth is carried over, and plants that were fully grown start at their final appearance. The other Daybook species remain available.
+- A Maco plant can use one drop per day. It reaches full foliage after 21 watering days, with more growth for species that have rewards such as flowers or offsets. While it is still growing, the first missed day is free, each further missed day adds 20% wilt and watering removes 60%. Fully grown plants can be dug up as before.
+- Daybook-only species still grow one stage per drop and do not wilt. The can limit and how logs earn drops apply across the whole garden.
 
 ## Layouts
 - A slot carries the **plant index** in the garden state, so the same plant shows in every layout that places
@@ -26,7 +34,7 @@ knows about a shelf; it asks its `layout` (default `shelfLayout`).
   visitor at a time). Creatures with `visitor: false` (drifting seeds) don't count.
 
 ## Succulents
-`plants/rosette.ts` paints echeveria rosettes for every succulent: leaves on the golden angle, built in 3D and
+`plants/rosette.ts` paints the Daybook red-edged echeveria: leaves on the golden angle, built in 3D and
 projected, each with a keel, dark rim and a small shadow. `RosetteLook` sets colours, tip blush, bloom, leaf
 width and where the leaf is widest; `edge` gives a red margin that is full at the tip, gone by the middle of
 the leaf and bleeds inward (red-edged echeveria).
