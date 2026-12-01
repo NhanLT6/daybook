@@ -183,7 +183,7 @@ function beeNextFlower(world: GardenWorld, bee: Actor, current: number | null) {
     }
     const index = pick(planted),
       tops = world.plantSpots(index).tops;
-    bee.perch = { index, spot: pick(tops.slice(0, Math.max(1, tops.length / 4))) };
+    bee.perch = { index, spot: pick(tops.slice(0, Math.max(1, tops.length / 4))) ?? world.rimSpot(index) };
     bee.visits = Math.min(bee.visits, 1);
   } else {
     const index = current !== null && slots.includes(current) && Math.random() < 0.55 ? current : pick(slots);

@@ -88,7 +88,7 @@ test('Garden fits mobile, hides the top bar in fullscreen, and exits with its bu
 
 test('a saved one-plant preference opens the desk and preserves every saved plant', async ({ page }) => {
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
   await page.addInitScript(() => {
     localStorage.setItem('gardenEnabled', 'true');
     localStorage.setItem('notificationGreetingLastShownAt', String(Date.now()));
@@ -135,4 +135,74 @@ test('a saved one-plant preference opens the desk and preserves every saved plan
   await expect.poll(async () => Math.round((await page.locator('.garden-canvas').boundingBox())!.width)).toBe(1920);
   await page.screenshot({ path: test.info().outputPath('desk-grown-fullscreen.png') });
   expect(errors).toEqual([]);
+});
+
+test.describe('plant actions on a touchscreen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('tapping foliage waters a growing plant and opens replacement for a grown plant', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('gardenEnabled', 'true');
+      localStorage.setItem('notificationGreetingLastShownAt', String(Date.now()));
+      const plants = Array(11).fill(null);
+      plants[4] = { species: 'luoiho', stage: 3, seed: 123 };
+      plants[5] = { species: 'hacam', stage: 4, seed: 456 };
+      localStorage.setItem('garden', JSON.stringify({ plants, drops: 2, earnedToday: 0, earnedDay: '' }));
+    });
+
+    await page.goto('/garden');
+    const canvas = page.locator('.garden-canvas');
+    const count = page.locator('.garden-drop-count');
+    await expect(count).toHaveText('3');
+    const box = (await canvas.boundingBox())!;
+    const slots = deskLayout.slots(box.width, box.height);
+
+    // Find an opaque foliage pixel well above where the old pot-only hit target ended.
+    const findFoliage = (index: number) => {
+      const slot = slots[index];
+      return canvas.evaluate(
+        (element: HTMLCanvasElement, { x, soilY }) => {
+          const context = element.getContext('2d')!;
+          const ratio = element.width / element.clientWidth;
+          const left = Math.round((x - 25) * ratio);
+          const top = Math.round((soilY - 110) * ratio);
+          const image = context.getImageData(left, top, Math.round(50 * ratio), Math.round(58 * ratio));
+          for (let py = 2; py < image.height - 2; py++) {
+            for (let px = 2; px < image.width - 2; px++) {
+              if (image.data[(py * image.width + px) * 4 + 3] >= 245)
+                return { x: (left + px) / ratio, y: (top + py) / ratio };
+            }
+          }
+          return null;
+        },
+        { x: slot.x, soilY: slot.soilY },
+      );
+    };
+    const foliagePoint = async (index: number) => {
+      await expect.poll(() => findFoliage(index)).not.toBeNull();
+      const leaf = (await findFoliage(index))!;
+      return [box.x + leaf.x, box.y + leaf.y] as const;
+    };
+    const foliageTap = async (index: number) => page.touchscreen.tap(...(await foliagePoint(index)));
+
+    await foliageTap(4);
+    await expect(count).toHaveText('2');
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[4].care.growthDays))
+      .toBeGreaterThan(0);
+
+    // A pour finishes before the following tap, and opening or dismissing the picker leaves the old plant in place.
+    await expect(async () => {
+      await foliageTap(5);
+      await expect(page.getByText('Replace plant', { exact: true })).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('Replace plant', { exact: true })).toBeHidden();
+    const replacedSpecies = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[5].species);
+    expect(await replacedSpecies()).toBe('hacam');
+    await page.mouse.dblclick(...(await foliagePoint(5)));
+    await page.getByRole('button', { name: 'Rose', exact: true }).tap();
+    await expect.poll(replacedSpecies).toBe('rose');
+    await expect(count).toHaveText('2');
+  });
 });

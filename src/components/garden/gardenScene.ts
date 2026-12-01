@@ -71,6 +71,14 @@ const PLANT_BITMAP_HEIGHT = 400;
 const PLANT_ART_SCALE = 0.66;
 
 type PlantVisual = { key: string; plantKey: string; bitmap: HTMLCanvasElement; art?: GardenArt };
+type PaintedPlant = {
+  bitmap: HTMLCanvasElement;
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+  direction: number;
+};
 
 export function createGardenScene(canvas: HTMLCanvasElement, options: GardenSceneOptions): GardenScene {
   const ctx = canvas.getContext('2d')!;
@@ -94,6 +102,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   const pours: { toX: number; toY: number; start: number }[] = [];
   const pulses = new Map<number, number>();
   const plantBitmaps = new Map<number, PlantVisual>();
+  const paintedPlants = new Map<number, PaintedPlant>();
   // While a pour plays, the plant keeps its previous shape and wilt until the water lands.
   const shownOverride = new Map<number, PlantAppearance>();
   let today = gardenDay();
@@ -150,6 +159,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
     options.onSlotsChanged?.(slots);
     plantBitmaps.clear();
+    paintedPlants.clear();
     foreground = null;
     buildBackdrop();
   }
@@ -378,6 +388,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       c.restore();
     }
 
+    paintedPlants.clear();
     for (const slot of slots) {
       const { index, x } = slot;
       if (!state.plants[index]) {
@@ -393,13 +404,20 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       const pulse = pulses.get(index) || 0;
       const grow = 1 + Math.sin(pulse * Math.PI) * 0.12;
       const lift = digLift(index, now);
+      const painted = {
+        bitmap,
+        x: x + lift.x,
+        y: soilYOf(slot, art) + 0.5 - lift.y,
+        angle: lift.tilt + Math.sin(time * 1.1 + index) * 0.03,
+        scale: plantScaleOf(index) * grow,
+        direction: plantDirection(art),
+      };
+      paintedPlants.set(index, painted);
       c.save();
       c.globalAlpha = lift.alpha;
-      c.translate(x + lift.x, soilYOf(slot, art) + 0.5 - lift.y);
-      c.rotate(lift.tilt);
-      c.rotate(Math.sin(time * 1.1 + index) * 0.03);
-      const scale = plantScaleOf(index) * grow;
-      c.scale(scale * plantDirection(art), scale);
+      c.translate(painted.x, painted.y);
+      c.rotate(painted.angle);
+      c.scale(painted.scale * painted.direction, painted.scale);
       c.drawImage(bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
       c.restore();
       if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
@@ -543,7 +561,9 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   // Only plants this layout shows: creatures never fly to a pot that is off screen
   function plantedIndices() {
-    return slots.map((slot) => slot.index).filter((index) => state.plants[index] && shownStage(index) >= 2);
+    return slots
+      .map((slot) => slot.index)
+      .filter((index) => state.plants[index] && shownStage(index) >= 2 && plantBitmaps.get(index)?.art);
   }
   function flowerSlots() {
     return plantedIndices().filter((index) => plantSpots(index).flowers.length > 2);
@@ -745,20 +765,52 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     ctx.restore();
   }
 
-  // Nearest pot to a point on the canvas, or -1 when the point is not near any pot
+  function hitsFoliage(plant: PaintedPlant, x: number, y: number) {
+    const { bitmap, angle, scale, direction } = plant;
+    const dx = x - plant.x;
+    const dy = y - plant.y;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    // Undo the draw transform, then read a few pixels around the tap for thin stems and leaf edges.
+    const ratio = bitmap.width / 200;
+    const px = (100 + ((dx * cos + dy * sin) * direction) / scale) * ratio;
+    const py = (130 + (dy * cos - dx * sin) / scale) * (bitmap.height / PLANT_BITMAP_HEIGHT);
+    const radius = (5 * ratio) / scale;
+    const left = Math.max(0, Math.floor(px - radius));
+    const top = Math.max(0, Math.floor(py - radius));
+    const right = Math.min(bitmap.width, Math.ceil(px + radius));
+    const bottom = Math.min(bitmap.height, Math.ceil(py + radius));
+    if (left >= right || top >= bottom) return false;
+
+    const pixels = bitmap.getContext('2d')!.getImageData(left, top, right - left, bottom - top).data;
+    for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+      if (pixels[alpha] >= 96) return true;
+    }
+    return false;
+  }
+
   function slotAt(x: number, y: number) {
-    let found = -1,
-      best = 40;
-    for (const slot of slots) {
-      if (!state.plants[slot.index]) continue;
-      const soilY = soilYOf(slot);
-      const art = plantBitmaps.get(slot.index)?.art;
-      const potDepth = art ? (art.footY - art.soil.cy) * potScale(slot, art) : 0;
+    let found = -1;
+    let best = 40;
+    // Start with the plants painted in front, so overlapping foliage or pots pick the visible plant.
+    for (let position = slots.length - 1; position >= 0; position--) {
+      const slot = slots[position];
+      const { index } = slot;
+      if (!state.plants[index] || digs.has(index)) continue;
+      const art = plantBitmaps.get(index)?.art;
+      const soilY = soilYOf(slot, art);
+      const scale = art ? potScale(slot, art) : 0;
+      const potDepth = art ? (art.footY - art.soil.cy) * scale : 0;
+      if (art && Math.abs(x - slot.x) <= (art.width * scale) / 2 && y >= soilY && y <= soilY + potDepth) return index;
+
+      const painted = paintedPlants.get(index);
+      if (painted && hitsFoliage(painted, x, y)) return index;
+
       const potCenter = soilY + potDepth / 2;
       const distance = Math.hypot(x - slot.x, (y - potCenter) * (40 / Math.max(40, potDepth / 2)));
       if (distance < best) {
         best = distance;
-        found = slot.index;
+        found = index;
       }
     }
     return found;
@@ -907,6 +959,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       cancelAnimationFrame(frameId);
       timers.forEach(clearTimeout);
       plantBitmaps.clear();
+      paintedPlants.clear();
     },
   };
 }

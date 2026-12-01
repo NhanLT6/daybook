@@ -125,7 +125,7 @@ function appear(fly: Actor, world: GardenWorld, female: boolean) {
     const index = pick(planted),
       tops = world.plantSpots(index).tops;
     // A lower leaf, not the very top: she waits inside the plant
-    fly.perch = { index, spot: pick(tops.slice(Math.floor(tops.length / 3))) };
+    fly.perch = { index, spot: pick(tops.slice(Math.floor(tops.length / 3))) ?? world.rimSpot(index) };
     fly.facing = Math.random() < 0.5 ? 1 : -1;
     fly.mode = 'perch';
     fly.timer = between(40, 80);

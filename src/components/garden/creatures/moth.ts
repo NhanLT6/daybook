@@ -476,7 +476,8 @@ function nextGoal(moth: Actor, world: GardenWorld) {
   }
   const index = pick(planted),
     tops = world.plantSpots(index).tops;
-  moth.goal = { x: 0, y: 0, perch: { index, spot: pick(tops.slice(0, Math.max(1, tops.length / 3))) } };
+  const leaves = tops.slice(0, Math.max(1, tops.length / 3));
+  moth.goal = leaves.length ? { x: 0, y: 0, perch: { index, spot: pick(leaves) } } : world.airPoint();
 }
 
 function updateMoth(moth: Actor, world: GardenWorld, dt: number, time: number) {

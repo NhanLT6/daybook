@@ -354,7 +354,7 @@ function butterflyNextGoal(world: GardenWorld, fly: Actor) {
   const index = pick(slots),
     spots = world.plantSpots(index);
   const choices = spots.flowers.length > 2 ? spots.flowers : spots.tops.slice(0, Math.max(1, spots.tops.length / 3));
-  fly.goal = { x: 0, y: 0, perch: { index, spot: pick(choices) } };
+  fly.goal = choices.length ? { x: 0, y: 0, perch: { index, spot: pick(choices) } } : world.airPoint();
 }
 
 export const butterfly: Creature = {
