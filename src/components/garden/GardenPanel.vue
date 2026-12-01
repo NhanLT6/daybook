@@ -152,16 +152,13 @@ const ariaLabel = computed(
 </script>
 
 <template>
-  <div class="garden">
+  <div
+    class="garden"
+    :class="{ 'garden--dark': sceneTheme.dark }"
+    :style="{ '--desk-image': `url(${deskBackground})` }"
+  >
     <div ref="stage" class="garden-stage">
-      <img
-        :src="deskBackground"
-        alt=""
-        class="garden-backdrop"
-        :class="{ 'garden-backdrop--dark': sceneTheme.dark }"
-        width="1672"
-        height="941"
-      />
+      <img :src="deskBackground" alt="" class="garden-backdrop" width="1672" height="941" />
       <span
         v-for="slot in occupiedSlots"
         :key="slot.index"
@@ -241,6 +238,21 @@ const ariaLabel = computed(
   background: rgb(var(--v-theme-surface));
 }
 
+.garden::before {
+  /* Extend the image's top and bottom rows through any space around the scene. */
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: max(100%, 780px);
+  border: solid transparent;
+  border-width: 1px 0;
+  border-image-source: var(--desk-image);
+  border-image-slice: 1 0;
+  border-image-width: max(0px, calc(50cqh - max(780px, 100cqw) * 0.28125 + 1px)) 0;
+  pointer-events: none;
+}
+
 .garden-stage {
   position: relative;
   flex: none;
@@ -257,7 +269,8 @@ const ariaLabel = computed(
   pointer-events: none;
 }
 
-.garden-backdrop--dark {
+.garden--dark::before,
+.garden--dark .garden-backdrop {
   filter: brightness(0.68) saturate(0.8);
 }
 

@@ -30,6 +30,12 @@ test('Garden is opt-in, has its own page, and keeps plants when hidden', async (
   expect(box.y).toBe(122);
   expect(box.width).toBe(1344);
   expect(box.height).toBe(756);
+  const wallFill = await page.locator('.garden').evaluate((garden) => {
+    const fill = getComputedStyle(garden, '::before');
+    return { source: fill.borderImageSource, height: parseFloat(fill.borderImageWidth) };
+  });
+  expect(wallFill.source).toContain('desk-corner');
+  expect(wallFill.height).toBeGreaterThan(114);
   await expect(page.locator('.garden-backdrop')).toHaveJSProperty('complete', true);
   expect(
     await canvas.evaluate((element: HTMLCanvasElement) => element.getContext('2d')!.getImageData(0, 0, 1, 1).data[3]),
