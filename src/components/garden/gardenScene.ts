@@ -15,7 +15,6 @@ import { between, clamp, TAU } from './creatures/kit';
 import { finalGrowthDays, gardenDay, MAX_STAGE, plantAppearance } from './growth';
 import { DAYLIGHT, dayPartAt } from './layouts/daylight';
 import { HANGING_SLOTS } from './layouts/kit';
-import { shelfLayout } from './layouts/shelf';
 import { PLANTS } from './plants';
 import { isMacoPlant } from './plants/maco/catalog';
 import { loadGardenArt } from './plants/maco/paint';
@@ -50,8 +49,8 @@ export interface GardenSceneOptions {
   getPlants: () => (GardenPlant | null)[];
   getDrops: () => number;
   onSlotsChanged?: (slots: readonly LayoutSlot[]) => void;
-  // Where the pots stand; the two-tier shelf when left out
-  layout?: GardenLayout;
+  // Where the pots stand and how the scene is lit
+  layout: GardenLayout;
 }
 
 export interface GardenScene {
@@ -75,7 +74,7 @@ type PlantVisual = { key: string; plantKey: string; bitmap: HTMLCanvasElement; a
 
 export function createGardenScene(canvas: HTMLCanvasElement, options: GardenSceneOptions): GardenScene {
   const ctx = canvas.getContext('2d')!;
-  const layout = options.layout ?? shelfLayout;
+  const { layout } = options;
   let width = 0;
   let height = options.height;
   // Recomputed on resize: the layout's slots in paint order, and the same slots by plant index
@@ -138,11 +137,11 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     slots = layout.slots(width, height);
     slotByIndex.clear();
     roomForPot.clear();
-    const can = layout.canHome(width, height);
+    const can = layout.canHome?.(width, height);
     for (const slot of slots) {
       slotByIndex.set(slot.index, slot);
       const surface = slotSurface(slot);
-      let clearance = Math.abs(surface - can.y) < 12 ? Math.abs(can.x - slot.x) : Infinity;
+      let clearance = can && Math.abs(surface - can.y) < 12 ? Math.abs(can.x - slot.x) : Infinity;
       for (const neighbor of slots) {
         if (neighbor.index === slot.index || Math.abs(slotSurface(neighbor) - surface) > 1) continue;
         clearance = Math.min(clearance, Math.abs(neighbor.x - slot.x));
@@ -187,10 +186,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   // The layout's scenery is the only fixed layer: painted once per size and theme, then copied every frame
   function buildBackdrop() {
-    const surface = layer();
-    layout.paintBackdrop(surface.context, width, height, dark, light());
-    if (dark) nightTint(surface.context);
-    backdrop = surface.canvas;
+    if (layout.paintBackdrop) {
+      const surface = layer();
+      layout.paintBackdrop(surface.context, width, height, dark, light());
+      if (dark) nightTint(surface.context);
+      backdrop = surface.canvas;
+    } else backdrop = null;
     if (layout.paintLight) {
       const map = layer();
       layout.paintLight(map.context, width, height, dark, light());
@@ -227,7 +228,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
     plantBitmaps.set(index, entry);
     if (!isMacoPlant(plant.species)) paintPlant(c, plant.species, stage, plant.seed, slot.hangRoom);
-    const rim = !dark ? DAYLIGHT[dayPart].rim : undefined;
+    const rim = light()?.rim;
     void loadGardenArt(canvas.ownerDocument, plant.species, growthDays, roundedWilt, HANGING_SLOTS.includes(index))
       .then((art) => {
         if (plantBitmaps.get(index) !== entry) return;
@@ -324,7 +325,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   // The part of the day follows the clock: checked once a minute, and the room is repainted when it changes
   let dayPart: DayPart = dayPartAt(new Date());
   let lastClockCheck = 0;
-  const light = () => (dark ? null : DAYLIGHT[dayPart]);
+  const light = () => (dark || !layout.paintBackdrop ? null : DAYLIGHT[dayPart]);
   function followClock(now: number) {
     if (now - lastClockCheck < 60000) return;
     lastClockCheck = now;
@@ -337,11 +338,10 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   function frame(now: number) {
     frameId = requestAnimationFrame(frame);
-    if (!width || !backdrop) return;
+    if (!width || !height) return;
     const time = now / 1000;
-    // No wall: the scenery stands straight on whatever is behind the canvas
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(backdrop, 0, 0, width, height);
+    if (backdrop) ctx.drawImage(backdrop, 0, 0, width, height);
     if (!foreground || foreground.canvas.width !== canvas.width) foreground = layer();
     const c = foreground.context;
     c.clearRect(0, 0, width, height);
@@ -406,6 +406,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       if (pulse > 0) pulses.set(index, Math.max(0, pulse - 0.025));
     }
 
+    if (pours[0] && now - pours[0].start >= POUR_MS) pours.shift();
     paintCan(c, now);
     paintShovel(c, now);
     updateCreatures(time);
@@ -640,11 +641,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     });
   }
 
-  const canScale = () => layout.canScale * (layout.toolScale?.(width, height) ?? 1);
-  const floorCanPosition = () => layout.canHome(width, height);
+  const canScale = () => (layout.canScale ?? 1) * (layout.toolScale?.(width, height) ?? 1);
+  const canHome = () => layout.canHome?.(width, height);
 
   function paintCan(c: Ctx, now: number) {
-    const home = floorCanPosition();
+    const home = canHome();
+    if (!home) return;
     const pouring = pours[0];
     if (!pouring) {
       c.save();
@@ -678,7 +680,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     c.scale(canScale(), canScale());
     paintWateringCan(c, 0, 0, false);
     c.restore();
-    if (progress >= 1) pours.shift();
   }
 
   function paintWater() {
@@ -726,8 +727,8 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   // Drops ready to pour, as a small badge on the watering can's lower right corner
   function paintDropBadge() {
-    if (pours.length) return;
-    const home = floorCanPosition();
+    const home = canHome();
+    if (!home || pours.length) return;
     const x = home.x + 7 * canScale(),
       y = home.y - 2;
     const label = String(options.getDrops());

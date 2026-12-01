@@ -17,20 +17,26 @@ Exit fullscreen or Escape restores the UI; leaving the page resets this transien
 | `layouts/` | Where pots stand + scenery behind them | `GardenLayout` / `LayoutSlot` in `layouts/kit.ts` |
 | `decor/` | Room pieces: cabinet, hanging stand, items on the cabinet, wood/plaster textures | `Decor` in `decor/index.ts` |
 
-`gardenScene.ts` is the engine: frame loop, plant bitmaps, landing spots, water, digging, night tint. It never
-knows about a shelf; it asks its `layout` (default `shelfLayout`).
+`gardenScene.ts` is the engine: frame loop, plant bitmaps, landing spots, water, digging, night tint. It gets slot positions and scenery hooks from its layout.
 
 A new plant starts as a seedling. Empty slots show a translucent add button instead of an illustrated pot.
 
 ## Maco plants and pots
 
-- Daybook pairs every species with an illustrated Maco pot. The picker and every layout keep the original orientation of the Maco artwork. Hanging plants have pots sized to meet the stand's ropes.
+- Daybook pairs every species with an illustrated Maco pot. The picker and desk scene keep the original orientation of the Maco artwork.
 - The browser loads Maco's SVG engine when it needs to draw. The scene aligns the pot's illustrated foot to the shelf and uses the soil opening to position the plant and the watering animation.
 - The six matching Daybook species keep their saved keys and progress. Maco plants take one drop per day and reach full foliage after 21 watering days. Flowers and other species-specific growth can follow. A growing plant gets one missed day before wilting and recovers when watered. Daybook-only foliage keeps its original stages.
 
-## Layouts
-- A slot carries the **plant index** in the garden state, so the same plant shows in every layout that places
-  that index (watering in one shows in all).
+## Desk layout
+
+- `desk.ts` places four plant slots on the shelves and five on the desk. The window, desk, shelves and equipment are
+  in a static WebP behind the canvas. Narrow screens can scroll across the scene.
+- The water counter sits beside the fullscreen button. Water falls directly into the pot.
+- Settings enables or disables the Garden page. Old layout preferences are ignored. The nine desk slots use plant
+  indices 0–8. Saved plants in the former hanging slots 9–10 stay in storage.
+
+## Legacy layout internals
+
 - `room.ts`: `roomLayout(decor)`, a cool grey room seen straight on (pale cement-grey walls, light grey-washed
   floor, all furniture in one mid-brown wood darker than the floor, `SHELF_WOOD`), open on the right to a courtyard
   (a light well, about a third of the width): a bare cement back wall (faint horizontal trowel streaks, speckle
@@ -76,14 +82,8 @@ A new plant starts as a seedling. Empty slots show a translucent add button inst
   (`rimLight`, baked into cached plant bitmaps) and a grade; dusk has no sun and a warm soft-light lamp glow.
   Dust drifts in the beam (`lightShaft`). The scene checks the clock once a minute. Dark mode is moonlight: the
   same light map in cool slate, plus the night colour filter; `Decor.lit` keeps the espresso power light glowing.
-- `shelf.ts`: three planks on the original legs, 9 slots (3 per tier), wood grain from `decor/materials.ts`. The former floor slots 3–5 move onto the bottom plank, preserving plant indices. Hanging room stops above the next tier or floor. `row.ts`: `rowLayout(count)`, 1–3 pots in a row on the surface, no
-  scenery; it uses the first `count` slots, so adding pots later keeps the plant already in pot 1.
-- The user picks one in Settings → Garden (`settingsStore.gardenLayout`, default `shelf`). The choices live in
-  `layouts/index.ts` (`GARDEN_LAYOUTS`: label, canvas height, factory); 2 or 3 plants is one more entry there.
-  Options: `shelf` (Coffee corner), `one`. Unknown older keys (`japanese`, balcony, `desk`) fall back to `shelf`, without changing saved plants or drops.
-  `GardenPanel` rebuilds the scene when the choice changes. On the Garden page its canvas fills the available height (`getHeight`), resizing without resetting plant or watering state. Plants in slots the layout does not show are kept.
-- `maxVisitors` on a layout caps how many insects are out at once (the row: one per pot, so a lone plant gets one
-  visitor at a time). Creatures with `visitor: false` (drifting seeds) don't count.
+- `shelf.ts` provides the wooden shelf used by the legacy room renderer. `maxVisitors` on a layout can cap how many
+  insects are out at once. Creatures with `visitor: false` (drifting seeds) do not count.
 
 ## Succulents
 `plants/rosette.ts` paints echeveria rosettes for every succulent: leaves on the golden angle, built in 3D and

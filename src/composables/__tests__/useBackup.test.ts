@@ -113,6 +113,7 @@ describe('useBackup settings', () => {
     store.dailyTargetHours = 6;
     store.weekendDays = [6, 0];
     localStorage.setItem('app-theme', 'dark');
+    localStorage.setItem('gardenLayout', 'one');
 
     await useBackup().exportBackup();
     const exported = vi.mocked(saveAs).mock.calls.at(-1)![0] as Blob;
@@ -121,6 +122,7 @@ describe('useBackup settings', () => {
     expect(json.settings).toMatchObject({ dailyTargetHours: 6, weekendDays: [6, 0], showGarden: false, theme: 'dark' });
     expect(json.settings).not.toHaveProperty('lastSelectedDate');
     expect(json.settings).not.toHaveProperty('jiraConfig');
+    expect(json.settings).not.toHaveProperty('gardenLayout');
   });
 
   it('applies valid settings through the store and the theme ref', async () => {
@@ -157,6 +159,7 @@ describe('useBackup settings', () => {
         dateDisplayFormat: 3,
         theme: 'blue',
         somethingElse: 1,
+        gardenLayout: 'one',
       },
     });
 
@@ -167,6 +170,7 @@ describe('useBackup settings', () => {
     expect(store.dateDisplayFormat).toBe('MM/DD/YYYY');
     expect(localStorage.getItem('app-theme')).toBe('light');
     expect(localStorage.getItem('somethingElse')).toBeNull();
+    expect(localStorage.getItem('gardenLayout')).toBeNull();
   });
 
   it('imports an old backup without settings and keeps current preferences', async () => {

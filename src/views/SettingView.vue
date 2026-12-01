@@ -7,8 +7,6 @@ import { useCategories } from '@/composables/useCategories';
 import { useJira } from '@/composables/useJira';
 import { useServerSettings } from '@/composables/useServerSettings';
 
-import { GARDEN_LAYOUTS } from '@/components/garden/layouts';
-
 import { maskSecret, resolveAiMode } from '@/interfaces/ServerSettings';
 
 import type { AiMode } from '@/interfaces/ServerSettings';
@@ -561,8 +559,8 @@ const handleImportBackup = async (selected: File | File[] | null): Promise<void>
           </VCardTitle>
           <VCardText class="d-flex flex-column ga-3">
             <div class="text-body-2 text-medium-emphasis">
-              A plant shelf in a cosy room corner, watered by your new logs. Off by default. Turning it off only hides it:
-              your plants and drops stay as they are and come back when you turn it on.
+              A desk garden watered by your new logs. Off by default. Turning it off only hides it: your plants and
+              drops stay as they are and come back when you turn it on.
             </div>
             <VBtn
               v-if="settingsStore.showGarden"
@@ -572,20 +570,6 @@ const handleImportBackup = async (selected: File | File[] | null): Promise<void>
               class="align-self-start text-none"
               >Open garden</VBtn
             >
-            <!-- Layout: switching keeps every plant in its slot; a layout with fewer pots just shows fewer -->
-            <VBtnToggle
-              v-model="settingsStore.gardenLayout"
-              mandatory
-              divided
-              color="primary"
-              variant="outlined"
-              density="comfortable"
-              :disabled="!settingsStore.showGarden"
-            >
-              <VBtn v-for="(option, key) in GARDEN_LAYOUTS" :key="key" :value="key" class="text-none">
-                {{ option.label }}
-              </VBtn>
-            </VBtnToggle>
           </VCardText>
         </VCard>
       </div>

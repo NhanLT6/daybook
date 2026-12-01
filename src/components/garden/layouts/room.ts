@@ -801,7 +801,7 @@ function paintRoom(c: Ctx, width: number, height: number, decorKey: DecorKey, da
     t.save();
     t.translate(p.shelfX + SHELF.width * unit, p.shelfY);
     t.scale(-unit, unit);
-    shelfLayout.paintBackdrop(t, SHELF.width, SHELF.height, dark);
+    shelfLayout.paintBackdrop?.(t, SHELF.width, SHELF.height, dark);
     t.restore();
 
     if (p.cabinet) {

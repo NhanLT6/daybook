@@ -10,17 +10,12 @@ import { useTheme } from 'vuetify';
 
 import { useNow, useResizeObserver } from '@vueuse/core';
 
-import { useSettingsStore } from '@/stores/settings';
+import deskBackground from '@/assets/garden/desk-corner.webp';
 
 import { createGardenScene, MAX_STAGE, NIGHT_MATRIX, paintPlantPreview, SPECIES } from './gardenScene';
-import { GARDEN_LAYOUTS } from './layouts';
-import { HANGING_SLOTS } from './layouts/kit';
+import { deskLayout } from './layouts/desk';
 
-const props = defineProps<{ fill?: boolean }>();
-
-// The chosen layout (Settings → Garden): where the pots stand and how tall the canvas is
-const settingsStore = useSettingsStore();
-const layoutOption = computed(() => GARDEN_LAYOUTS[settingsStore.gardenLayout] ?? GARDEN_LAYOUTS.shelf);
+const SCENE_HEIGHT = 630;
 
 const { plants, drops, claimDailyDrop, plant, clear, water } = useGarden();
 
@@ -29,11 +24,12 @@ const now = useNow({ interval: 60_000 });
 watch(() => now.value.toDateString(), claimDailyDrop, { immediate: true });
 const theme = useTheme();
 
-const wrap = ref<HTMLDivElement>();
+const stage = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
 const scene = shallowRef<GardenScene>();
 const visibleSlots = shallowRef<readonly LayoutSlot[]>([]);
 const emptySlots = computed(() => visibleSlots.value.filter(({ index }) => !plants.value[index]));
+const occupiedSlots = computed(() => visibleSlots.value.filter(({ index }) => plants.value[index]));
 // The night tint is an SVG colour matrix; each garden needs its own filter id
 const nightFilterId = `garden-night-${useId()}`;
 
@@ -51,10 +47,6 @@ const pickerOpen = ref(false);
 const pickerSlot = ref(-1);
 const pickerTarget = ref<[number, number]>([0, 0]);
 const speciesList = Object.entries(SPECIES) as [SpeciesKey, (typeof SPECIES)[SpeciesKey]][];
-// A hanging pot offers only trailing plants
-const pickerSpecies = computed(() =>
-  HANGING_SLOTS.includes(pickerSlot.value) ? speciesList.filter(([, info]) => info.trails) : speciesList,
-);
 
 const openPicker = (index: number) => {
   if (!scene.value || !canvas.value) return;
@@ -74,7 +66,7 @@ const choose = (species: SpeciesKey) => {
 
 // Previews are painted once per picker open, after the canvases mount
 const paintPreview = (el: unknown, species: SpeciesKey) => {
-  if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44, HANGING_SLOTS.includes(pickerSlot.value));
+  if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44, false);
 };
 
 // ── Taps: empty pot → pick a plant; growing plant → water; grown plant → double-click to replant ──
@@ -132,28 +124,22 @@ const sceneTheme = computed(() => ({
   onPrimary: theme.current.value.dark ? theme.current.value.colors.background : '#FFFFFF',
 }));
 
-// A new layout means a new scene: positions, canvas height and creatures all start over
-const mountScene = () => {
+onMounted(() => {
   if (!canvas.value) return;
-  scene.value?.destroy();
-  pickerOpen.value = false;
   scene.value = createGardenScene(canvas.value, {
-    height: layoutOption.value.height,
-    getHeight: props.fill ? () => wrap.value?.clientHeight || layoutOption.value.height : undefined,
+    height: SCENE_HEIGHT,
+    getHeight: () => stage.value?.clientHeight || SCENE_HEIGHT,
     nightFilterId,
     getPlants: () => plants.value,
     getDrops: () => drops.value,
     onSlotsChanged: (slots) => (visibleSlots.value = slots),
-    layout: layoutOption.value.create(),
+    layout: deskLayout,
   });
   scene.value.setTheme(sceneTheme.value);
-};
-
-onMounted(mountScene);
-watch(layoutOption, mountScene);
+});
 
 watch(sceneTheme, (value) => scene.value?.setTheme(value));
-useResizeObserver(wrap, () => scene.value?.resize());
+useResizeObserver(stage, () => scene.value?.resize());
 
 onBeforeUnmount(() => {
   scene.value?.destroy();
@@ -166,76 +152,128 @@ const ariaLabel = computed(
 </script>
 
 <template>
-  <div ref="wrap" class="garden" :class="{ 'garden--fill': fill }">
-    <!-- Night tint for plants and shelf, used by the scene through ctx.filter -->
-    <svg width="0" height="0" class="position-absolute" aria-hidden="true">
-      <filter :id="nightFilterId" color-interpolation-filters="sRGB">
-        <feColorMatrix type="matrix" :values="NIGHT_MATRIX" />
-      </filter>
-    </svg>
+  <div class="garden">
+    <div ref="stage" class="garden-stage">
+      <img
+        :src="deskBackground"
+        alt=""
+        class="garden-backdrop"
+        :class="{ 'garden-backdrop--dark': sceneTheme.dark }"
+        width="1672"
+        height="941"
+      />
+      <span
+        v-for="slot in occupiedSlots"
+        :key="slot.index"
+        class="garden-pot-shadow"
+        :style="{
+          left: slot.x + 'px',
+          top: slot.soilY + slot.pot.height * slot.scale + 'px',
+          width: 56 * slot.scale + 'px',
+          height: 11 * slot.scale + 'px',
+        }"
+        aria-hidden="true"
+      />
 
-    <canvas
-      ref="canvas"
-      class="garden-canvas"
-      role="img"
-      :aria-label="ariaLabel"
-      @click="onClick"
-      @dblclick="onDoubleClick"
-    />
+      <!-- Night tint for plants and shelf, used by the scene through ctx.filter -->
+      <svg width="0" height="0" class="position-absolute" aria-hidden="true">
+        <filter :id="nightFilterId" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" :values="NIGHT_MATRIX" />
+        </filter>
+      </svg>
 
-    <!-- Add plant buttons -->
-    <button
-      v-for="slot in emptySlots"
-      :key="slot.index"
-      type="button"
-      class="garden-empty-slot"
-      :style="{ left: slot.x + 'px', top: slot.soilY + 'px' }"
-      :aria-label="`Add plant to slot ${slot.index + 1}`"
-      @click="openPicker(slot.index)"
-    />
+      <canvas
+        ref="canvas"
+        class="garden-canvas"
+        role="img"
+        :aria-label="ariaLabel"
+        @click="onClick"
+        @dblclick="onDoubleClick"
+      />
 
-    <!-- Latest message, over the wall -->
-    <Transition name="fade">
-      <div v-if="status" class="garden-status text-caption">{{ status }}</div>
-    </Transition>
+      <!-- Add plant buttons -->
+      <button
+        v-for="slot in emptySlots"
+        :key="slot.index"
+        type="button"
+        class="garden-empty-slot"
+        :style="{ left: slot.x + 'px', top: slot.soilY + 'px' }"
+        :aria-label="`Add plant to slot ${slot.index + 1}`"
+        @click="openPicker(slot.index)"
+      />
 
-    <!-- Plant picker, opened at the tapped pot -->
-    <VMenu v-model="pickerOpen" :target="pickerTarget" location="top center" offset="8">
-      <VCard class="glass-acrylic pa-2" width="288">
-        <div class="text-caption text-medium-emphasis px-1 pb-1">Pick a plant</div>
-        <div class="picker-grid">
-          <button
-            v-for="[key, info] in pickerSpecies"
-            :key="key"
-            type="button"
-            class="picker-item text-caption"
-            @click="choose(key)"
-          >
-            <canvas :ref="(el) => paintPreview(el, key)" class="picker-preview" />
-            <span>{{ info.name }}</span>
-          </button>
-        </div>
-      </VCard>
-    </VMenu>
+      <!-- Latest message, over the wall -->
+      <Transition name="fade">
+        <div v-if="status" class="garden-status text-caption">{{ status }}</div>
+      </Transition>
+
+      <!-- Plant picker, opened at the tapped pot -->
+      <VMenu v-model="pickerOpen" :target="pickerTarget" location="top center" offset="8">
+        <VCard class="glass-acrylic pa-2" width="288">
+          <div class="text-caption text-medium-emphasis px-1 pb-1">Pick a plant</div>
+          <div class="picker-grid">
+            <button
+              v-for="[key, info] in speciesList"
+              :key="key"
+              type="button"
+              class="picker-item text-caption"
+              @click="choose(key)"
+            >
+              <canvas :ref="(el) => paintPreview(el, key)" class="picker-preview" />
+              <span>{{ info.name }}</span>
+            </button>
+          </div>
+        </VCard>
+      </VMenu>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .garden {
   position: relative;
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.garden--fill {
+  display: flex;
   height: 100%;
   min-height: 0;
+  border-radius: 12px;
+  container-type: size;
+  overflow: auto;
+  background: rgb(var(--v-theme-surface));
+}
+
+.garden-stage {
+  position: relative;
+  flex: none;
+  width: max(780px, min(100cqw, 177.7778cqh));
+  aspect-ratio: 16 / 9;
+  margin: auto;
+}
+
+.garden-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.garden-backdrop--dark {
+  filter: brightness(0.68) saturate(0.8);
+}
+
+.garden-pot-shadow {
+  position: absolute;
+  background: radial-gradient(ellipse, rgba(43, 40, 33, 0.24), transparent 70%);
+  transform: translate(-46%, -50%);
+  pointer-events: none;
 }
 
 .garden-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 
 .garden-empty-slot {

@@ -2,7 +2,6 @@ import { computed, ref } from 'vue';
 
 import { DEFAULT_AI_CONFIG } from '@/interfaces/ServerSettings';
 
-import type { GardenLayoutKey } from '@/components/garden/layouts';
 import type { JiraConfig } from '@/interfaces/JiraConfig';
 import type { AiConfig } from '@/interfaces/ServerSettings';
 
@@ -103,10 +102,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const rememberLastSelectedDate = useStorage(storageKeys.settings.rememberLastSelectedDate, false);
   // Hiding the garden only stops rendering it; plants and drops stay in their own storage
   const showGarden = useStorage(storageKeys.settings.showGarden, false);
-  // Which arrangement the garden shows; plants keep their slots whichever is picked
-  const gardenLayout = useStorage<GardenLayoutKey>(storageKeys.settings.gardenLayout, 'shelf');
-  // Older layout keys (balcony, courtyard, desk) fall back to the shelf corner
-  if (!['shelf', 'one'].includes(gardenLayout.value)) gardenLayout.value = 'shelf';
   const lastSelectedDate = useStorage<RememberedDate | null>(storageKeys.settings.lastSelectedDate, null, undefined, {
     serializer: StorageSerializers.object,
   });
@@ -175,7 +170,6 @@ export const useSettingsStore = defineStore('settings', () => {
     useCategories,
     rememberLastSelectedDate,
     showGarden,
-    gardenLayout,
     lastSelectedDate,
     backgroundUrl,
     backgroundImageMode,
