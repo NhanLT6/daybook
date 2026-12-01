@@ -29,8 +29,8 @@ export interface TableGroup<R> {
   block?: string;
   // Label shown above the block's card (e.g. a category name)
   blockLabel?: string;
-  // Draw this block's edge marker in the primary colour (e.g. the current week)
-  blockCurrent?: boolean;
+  // Draw this group's stretch of the edge marker in the primary colour (e.g. today)
+  current?: boolean;
 }
 
 type Row = G['rows'][number];
@@ -169,7 +169,7 @@ const onRowClick = (_: Event, { item }: { item: Row }) => emit('rowClick', item)
             'gt-panel--block-start': blockStart,
             'gt-panel--block-end': blockEnd,
             'gt-panel--in-block': !!group.block,
-            'gt-panel--block-current': group.blockCurrent,
+            'gt-panel--current': group.current,
           }"
         >
           <!-- Group row: the page's group slot fills the first column(s) (title, count); `group.<key>` slots
@@ -313,7 +313,7 @@ const onRowClick = (_: Event, { item }: { item: Row }) => emit('rowClick', item)
   background: rgba(var(--v-theme-on-surface), 0.22);
 }
 
-.gt-panels :deep(> .gt-panel--in-block.gt-panel--block-current::before) {
+.gt-panels :deep(> .gt-panel--in-block.gt-panel--current::before) {
   background: rgba(var(--v-theme-primary), 0.7);
 }
 

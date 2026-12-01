@@ -42,7 +42,7 @@ HomeView.selectedProject (ref)
 3. **Date range** — `log.date` within `[from, to]` (see clamping below)
 4. **Search** — case-insensitive substring across `project` / `task` / `description`
 
-`loggedTimeByDates` groups `filteredItems` (not the raw props) into `GroupedTable` groups — one collapsible expansion panel per day (`id="YYYY-MM-DD"`, `expanded` = `openedPanels`), each week's days form a block (`block` = week start): blocks sit a little apart and a thin marker runs down the left gutter of each week, broken between weeks, the current week's in primary (`blockCurrent`), the day total under the Duration column — so week-grouping, totals, and the empty state all follow the filter. Empty result → "No logs match filters" (vs "No data" when the month is genuinely empty).
+`loggedTimeByDates` groups `filteredItems` (not the raw props) into `GroupedTable` groups — one collapsible expansion panel per day (`id="YYYY-MM-DD"`, `expanded` = `openedPanels`), each week's days form a block (`block` = week start): blocks sit a little apart and a thin marker runs down the left gutter of each week, broken between weeks, today's stretch of it in primary (`current`), the day total under the Duration column — so week-grouping, totals, and the empty state all follow the filter. Empty result → "No logs match filters" (vs "No data" when the month is genuinely empty).
 
 ### Options
 
