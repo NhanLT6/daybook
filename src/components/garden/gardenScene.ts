@@ -174,12 +174,13 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const scale = potScale(slot, art);
     c.save();
     c.translate(slot.x, soilYOf(slot, art));
-    c.scale(scale * flip, scale);
+    c.scale(scale, scale);
     c.drawImage(image, -art.soil.cx, -art.soil.cy, 160, 200);
     c.restore();
   }
-  // -1 mirrors pots and plants so their painted highlights face a light on the right
-  const flip = layout.lightFromRight ? -1 : 1;
+  // Daybook foliage follows the room light. Maco artwork keeps its illustrated orientation.
+  const roomDirection = layout.lightFromRight ? -1 : 1;
+  const plantDirection = (art?: GardenArt) => (art?.plant ? 1 : roomDirection);
 
   let lightMap: HTMLCanvasElement | null = null;
   let glowMap: HTMLCanvasElement | null = null;
@@ -363,10 +364,11 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
         c.save();
         c.translate(x + lift.x, soilYOf(slot, art) + 0.5 - lift.y);
         c.rotate(lift.tilt + Math.sin(time * 1.1 + index) * 0.03);
-        c.scale(plantScaleOf(index) * flip, plantScaleOf(index));
+        const direction = plantDirection(art);
+        c.scale(plantScaleOf(index) * direction, plantScaleOf(index));
         c.drawImage(
           shadowOf(bitmap),
-          -100 + offset.x * shadow.length,
+          -100 + offset.x * shadow.length * roomDirection * direction,
           -130 + offset.y * shadow.length,
           200,
           PLANT_BITMAP_HEIGHT,
@@ -396,7 +398,8 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       c.translate(x + lift.x, soilYOf(slot, art) + 0.5 - lift.y);
       c.rotate(lift.tilt);
       c.rotate(Math.sin(time * 1.1 + index) * 0.03);
-      c.scale(plantScaleOf(index) * grow * flip, plantScaleOf(index) * grow);
+      const scale = plantScaleOf(index) * grow;
+      c.scale(scale * plantDirection(art), scale);
       c.drawImage(bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
       c.restore();
       if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
@@ -555,8 +558,9 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const art = plantBitmaps.get(index)?.art;
     // Rim spots are in pot pixels, every other spot in plant pixels
     const scale = spot.rim && art ? potScale(slot, art) : plantScaleOf(index);
-    const sway = Math.sin(time * 1.1 + index) * 0.03;
-    const along = spot.dx * scale * flip,
+    const sway = spot.rim ? 0 : Math.sin(time * 1.1 + index) * 0.03;
+    const direction = spot.rim ? 1 : plantDirection(art);
+    const along = spot.dx * scale * direction,
       down = spot.dy * scale;
     return {
       x: x + along * Math.cos(sway) - down * Math.sin(sway),

@@ -24,7 +24,7 @@ A new plant starts as a seedling. Empty slots show a translucent add button inst
 
 ## Maco plants and pots
 
-- Daybook pairs every species with an illustrated Maco pot. The picker uses the same pair as the scene. Hanging plants have pots sized to meet the stand's ropes.
+- Daybook pairs every species with an illustrated Maco pot. The picker and every layout keep the original orientation of the Maco artwork. Hanging plants have pots sized to meet the stand's ropes.
 - The browser loads Maco's SVG engine when it needs to draw. The scene aligns the pot's illustrated foot to the shelf and uses the soil opening to position the plant and the watering animation.
 - The six matching Daybook species keep their saved keys and progress. Maco plants take one drop per day and reach full foliage after 21 watering days. Flowers and other species-specific growth can follow. A growing plant gets one missed day before wilting and recovers when watered. Daybook-only foliage keeps its original stages.
 
