@@ -140,7 +140,7 @@ test('a saved one-plant preference opens the desk and preserves every saved plan
 test.describe('plant actions on a touchscreen', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test('tapping foliage waters a growing plant and opens replacement for a grown plant', async ({ page }) => {
+  test('tapping foliage waters a growing plant and double-clicking a grown plant replaces it', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('gardenEnabled', 'true');
       localStorage.setItem('notificationGreetingLastShownAt', String(Date.now()));
@@ -191,18 +191,18 @@ test.describe('plant actions on a touchscreen', () => {
       .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[4].care.growthDays))
       .toBeGreaterThan(0);
 
-    // A pour finishes before the following tap, and opening or dismissing the picker leaves the old plant in place.
-    await expect(async () => {
-      await foliageTap(5);
-      await expect(page.getByText('Replace plant', { exact: true })).toBeVisible({ timeout: 500 });
-    }).toPass({ timeout: 5000 });
-    await page.keyboard.press('Escape');
-    await expect(page.getByText('Replace plant', { exact: true })).toBeHidden();
-    const replacedSpecies = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[5].species);
-    expect(await replacedSpecies()).toBe('hacam');
+    await foliageTap(5);
+    await expect(page.getByText(/Double-click to plant something new/)).toBeVisible();
+    await expect(page.getByText('Pick a plant', { exact: true })).toBeHidden();
+    const plantAtSlot = () =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[5]?.species ?? null);
+    expect(await plantAtSlot()).toBe('hacam');
+
     await page.mouse.dblclick(...(await foliagePoint(5)));
+    await expect(page.getByText('Pick a plant', { exact: true })).toBeVisible();
+    expect(await plantAtSlot()).toBeNull();
     await page.getByRole('button', { name: 'Rose', exact: true }).tap();
-    await expect.poll(replacedSpecies).toBe('rose');
+    await expect.poll(plantAtSlot).toBe('rose');
     await expect(count).toHaveText('2');
   });
 });

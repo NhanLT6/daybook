@@ -796,7 +796,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     for (let position = slots.length - 1; position >= 0; position--) {
       const slot = slots[position];
       const { index } = slot;
-      if (!state.plants[index] || digs.has(index)) continue;
+      if (!state.plants[index]) continue;
       const art = plantBitmaps.get(index)?.art;
       const soilY = soilYOf(slot, art);
       const scale = art ? potScale(slot, art) : 0;

@@ -17,7 +17,7 @@ import { deskLayout } from './layouts/desk';
 
 const SCENE_HEIGHT = 630;
 
-const { plants, drops, claimDailyDrop, plant, water } = useGarden();
+const { plants, drops, claimDailyDrop, plant, clear, water } = useGarden();
 
 // The day's free drop: on opening, and at midnight for a page left open overnight
 const now = useNow({ interval: 60_000 });
@@ -46,32 +46,22 @@ const say = (message: string) => {
 const pickerOpen = ref(false);
 const pickerSlot = ref(-1);
 const pickerTarget = ref<[number, number]>([0, 0]);
-const pickerTitle = computed(() => (plants.value[pickerSlot.value] ? 'Replace plant' : 'Pick a plant'));
 const speciesList = Object.entries(SPECIES) as [SpeciesKey, (typeof SPECIES)[SpeciesKey]][];
 
-const openPicker = (index: number, event?: MouseEvent) => {
+const openPicker = (index: number) => {
   if (!scene.value || !canvas.value) return;
   const anchor = scene.value.slotAnchor(index);
   const rect = canvas.value.getBoundingClientRect();
   pickerSlot.value = index;
-  pickerTarget.value = event ? [event.clientX, event.clientY] : [rect.left + anchor.x, rect.top + anchor.y];
+  pickerTarget.value = [rect.left + anchor.x, rect.top + anchor.y];
   pickerOpen.value = true;
 };
 
 const choose = (species: SpeciesKey) => {
-  const index = pickerSlot.value;
-  const garden = scene.value;
-  if (index < 0 || !garden || garden.isPouring()) return;
-  const existing = plants.value[index];
+  plant(pickerSlot.value, species);
   pickerOpen.value = false;
-
-  const plantSelection = () => {
-    plant(index, species);
-    garden.pulse(index);
-    say(`${SPECIES[species].name} planted. Tap the plant to water it.`);
-  };
-  if (!existing) plantSelection();
-  else if (existing.stage >= MAX_STAGE) garden.dig(index, plantSelection);
+  scene.value?.pulse(pickerSlot.value);
+  say(`${SPECIES[species].name} planted. Tap the pot to water it.`);
 };
 
 // Previews are painted once per picker open, after the canvases mount
@@ -79,7 +69,7 @@ const paintPreview = (el: unknown, species: SpeciesKey) => {
   if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44, false);
 };
 
-// ── Taps: empty slot → pick a plant; growing plant → water; grown plant → choose a replacement ──
+// ── Taps: empty pot → pick a plant; growing plant → water; grown plant → double-click to replant ──
 const slotFromEvent = (event: MouseEvent) => {
   if (!scene.value || !canvas.value) return -1;
   const rect = canvas.value.getBoundingClientRect();
@@ -88,22 +78,19 @@ const slotFromEvent = (event: MouseEvent) => {
 
 const onClick = (event: MouseEvent) => {
   const index = slotFromEvent(event);
-  if (index < 0) {
-    pickerOpen.value = false;
-    return;
-  }
-  if (!scene.value || scene.value.isPouring()) return;
+  if (index < 0 || !scene.value) return;
   const target = plants.value[index];
   if (!target) return;
 
   const info = SPECIES[target.species];
   const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}.`;
   if (target.stage >= MAX_STAGE) {
-    openPicker(index, event);
+    scene.value.pulse(index);
+    say(`${grownMessage} Double-click to plant something new.`);
     return;
   }
+  if (scene.value.isPouring()) return;
 
-  pickerOpen.value = false;
   const result = water(index);
   if (result.status === 'watered-today') {
     say(`${info.name} has already been watered today.`);
@@ -117,6 +104,17 @@ const onClick = (event: MouseEvent) => {
   if (result.status !== 'watered') return;
   scene.value.pour(index, result.before);
   if (result.next.stage === MAX_STAGE) say(grownMessage);
+};
+
+const onDoubleClick = (event: MouseEvent) => {
+  const index = slotFromEvent(event);
+  const target = index >= 0 ? plants.value[index] : null;
+  if (!target || target.stage < MAX_STAGE || !scene.value) return;
+  // The trowel digs the grown plant out, then the empty pot asks for a new one
+  scene.value.dig(index, () => {
+    clear(index);
+    openPicker(index);
+  });
 };
 
 // ── Scene lifecycle and theme ──
@@ -184,7 +182,14 @@ const ariaLabel = computed(
         </filter>
       </svg>
 
-      <canvas ref="canvas" class="garden-canvas" role="img" :aria-label="ariaLabel" @click="onClick" />
+      <canvas
+        ref="canvas"
+        class="garden-canvas"
+        role="img"
+        :aria-label="ariaLabel"
+        @click="onClick"
+        @dblclick="onDoubleClick"
+      />
 
       <!-- Add plant buttons -->
       <button
@@ -203,16 +208,9 @@ const ariaLabel = computed(
       </Transition>
 
       <!-- Plant picker, opened at the tapped pot -->
-      <VMenu
-        v-model="pickerOpen"
-        :activator="canvas"
-        :open-on-click="false"
-        :target="pickerTarget"
-        location="top center"
-        offset="8"
-      >
+      <VMenu v-model="pickerOpen" :target="pickerTarget" location="top center" offset="8">
         <VCard class="glass-acrylic pa-2" width="288">
-          <div class="text-caption text-medium-emphasis px-1 pb-1">{{ pickerTitle }}</div>
+          <div class="text-caption text-medium-emphasis px-1 pb-1">Pick a plant</div>
           <div class="picker-grid">
             <button
               v-for="[key, info] in speciesList"

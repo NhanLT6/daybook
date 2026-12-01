@@ -31,8 +31,8 @@ A new plant starts as a seedling. Empty slots show a translucent add button inst
 
 - `desk.ts` places four plant slots on the shelves and five on the desk. The window, desk, shelves and equipment are
   in a static WebP behind the canvas. Narrow screens can scroll across the scene.
-- The water counter sits beside the fullscreen button. Tap a growing plant or its pot to water it. Tap a grown
-  plant to open the replacement picker, then choose a new species to replace it.
+- The water counter sits beside the fullscreen button. Tap a growing plant or its pot to water it. Double-click
+  a grown plant to dig it out and open the replacement picker.
 - Settings enables or disables the Garden page. Old layout preferences are ignored. The nine desk slots use plant
   indices 0–8. Saved plants in the former hanging slots 9–10 stay in storage.
 
