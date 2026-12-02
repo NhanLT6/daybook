@@ -176,16 +176,13 @@ const loggedTimeByDates = computed(() => {
     .orderBy((item) => item.date)
     .value();
 
-  // One table group per day, keyed (and DOM id'd) by its date; each week's days form a block, and
-  // today's marker is drawn in primary
-  const today = dayjs().format(isoDateFormat);
+  // One table group per day, keyed (and DOM id'd) by its date; each week's days form a block
   return groups.map((group) => ({
     ...group,
     key: group.date,
     id: group.date,
     rows: group.tasks,
     block: weekStartOf(group.date),
-    current: group.date === today,
   }));
 });
 
