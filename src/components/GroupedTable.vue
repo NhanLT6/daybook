@@ -23,7 +23,7 @@ export interface TableColumn {
 export interface TableGroup<R> {
   key: string;
   rows: R[];
-  // Marks the group as today: its open marker is primary instead of grey
+  // Marks the group as today: its marker is always primary
   current?: boolean;
   // DOM id on the group's panel, e.g. a date to scroll to
   id?: string;
@@ -306,18 +306,14 @@ const onRowClick = (_: Event, { item }: { item: Row }) => emit('rowClick', item)
   inset-block: 0;
   left: calc(var(--panel-pad, 16px) * -1 + 7px);
   width: 2px;
-  background: rgba(var(--v-theme-on-surface), 0.16);
 }
 
-.v-theme--dark .gt-panels :deep(> .gt-panel--in-block::before) {
-  background: rgba(var(--v-theme-on-surface), 0.22);
-}
-
+/* Closed days show no marker; an open day's is grey, and today's is always primary */
 .gt-panels :deep(> .gt-panel--in-block.v-expansion-panel--active::before) {
-  background: rgba(var(--v-theme-on-surface), 0.4);
+  background: rgba(var(--v-theme-on-surface), 0.3);
 }
 
-.gt-panels :deep(> .gt-panel--in-block.gt-panel--current.v-expansion-panel--active::before) {
+.gt-panels :deep(> .gt-panel--in-block.gt-panel--current::before) {
   background: rgba(var(--v-theme-primary), 0.7);
 }
 

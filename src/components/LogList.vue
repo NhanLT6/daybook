@@ -177,7 +177,7 @@ const loggedTimeByDates = computed(() => {
     .value();
 
   // One table group per day, keyed (and DOM id'd) by its date; each week's days form a block;
-  // today's marker turns primary while its day is open
+  // today's marker is primary
   const today = dayjs().format(isoDateFormat);
   return groups.map((group) => ({
     ...group,
