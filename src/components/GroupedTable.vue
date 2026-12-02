@@ -23,6 +23,8 @@ export interface TableColumn {
 export interface TableGroup<R> {
   key: string;
   rows: R[];
+  // Marks the group as today: its open marker is primary instead of grey
+  current?: boolean;
   // DOM id on the group's panel, e.g. a date to scroll to
   id?: string;
   // Consecutive groups with the same block sit together under one edge marker (e.g. a week); omitted = no blocks
@@ -167,6 +169,7 @@ const onRowClick = (_: Event, { item }: { item: Row }) => emit('rowClick', item)
             'gt-panel--block-start': blockStart,
             'gt-panel--block-end': blockEnd,
             'gt-panel--in-block': !!group.block,
+            'gt-panel--current': group.current,
           }"
         >
           <!-- Group row: the page's group slot fills the first column(s) (title, count); `group.<key>` slots
@@ -311,6 +314,10 @@ const onRowClick = (_: Event, { item }: { item: Row }) => emit('rowClick', item)
 }
 
 .gt-panels :deep(> .gt-panel--in-block.v-expansion-panel--active::before) {
+  background: rgba(var(--v-theme-on-surface), 0.4);
+}
+
+.gt-panels :deep(> .gt-panel--in-block.gt-panel--current.v-expansion-panel--active::before) {
   background: rgba(var(--v-theme-primary), 0.7);
 }
 
