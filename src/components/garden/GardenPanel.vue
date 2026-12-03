@@ -16,6 +16,7 @@ import deskBackground from '@/assets/garden/desk-corner-clear.png';
 import decorSource from '@/assets/garden/desk-corner.webp';
 
 import { createGardenScene, MAX_STAGE, paintPlantPreview, SPECIES } from './gardenScene';
+import GardenWindow from './GardenWindow.vue';
 import { DESK_SLOT_COUNT, deskDrop, deskPlacement, deskPosition, deskSlots } from './layouts/desk';
 import { DECOR_KEYS, decorOrigin, decorStyle, DESK_DECOR } from './layouts/deskDecor';
 
@@ -24,6 +25,7 @@ const ceilingLights = ['17%', '50%', '83%'];
 
 const fullscreen = defineModel<boolean>('fullscreen', { required: true });
 const editing = ref(false);
+const windowOpen = ref(false);
 const { plants, positions, placePots, decor, placeDecor, plant, clear, water } = useGarden();
 const theme = useTheme();
 
@@ -498,8 +500,9 @@ onBeforeUnmount(() => {
       @pointercancel="cancelDrag"
       @lostpointercapture.self="cancelDrag"
     >
-      <img :src="deskBackground" alt="" class="garden-backdrop" width="1672" height="941" />
-      <div v-if="dark" class="garden-night-window" aria-hidden="true" />
+      <GardenWindow :open="windowOpen" :dark="dark">
+        <img :src="deskBackground" alt="" class="garden-backdrop" width="1672" height="941" />
+      </GardenWindow>
       <span
         v-for="slot in occupiedSlots"
         :key="slot.index"
@@ -576,6 +579,14 @@ onBeforeUnmount(() => {
       <div v-if="litCeiling.length" class="garden-ceiling-spill" aria-hidden="true">
         <span v-for="left in litCeiling" :key="left" class="garden-ceiling-wash" :style="{ left }" />
       </div>
+      <button
+        type="button"
+        class="garden-window-switch"
+        aria-label="Sliding window"
+        :aria-pressed="windowOpen"
+        :disabled="editing || !!pending"
+        @click="windowOpen = !windowOpen"
+      />
       <button
         type="button"
         class="garden-desk-switch"
@@ -732,6 +743,20 @@ onBeforeUnmount(() => {
 .garden-stage {
   --ceiling-top: min(0px, calc(50% - 50cqh));
   --ceiling-depth: clamp(15px, 5cqh, 42px);
+  /* The room art covers the panorama, except for the rectangular window opening. */
+  --window-cutout: polygon(
+    evenodd,
+    0 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    7.35% 7.03%,
+    43.3% 7.03%,
+    43.3% 53.56%,
+    7.35% 53.56%,
+    7.35% 7.03%
+  );
   position: relative;
   flex: none;
   width: max(780px, min(100cqw, 177.7778cqh));
@@ -745,6 +770,7 @@ onBeforeUnmount(() => {
   inset: 0;
   width: 100%;
   height: 100%;
+  clip-path: var(--window-cutout);
   pointer-events: none;
 }
 
@@ -755,31 +781,6 @@ onBeforeUnmount(() => {
 
 .garden--dark {
   background: #28292e;
-}
-
-.garden-night-window {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.garden-night-window::before,
-.garden-night-window::after {
-  content: '';
-  position: absolute;
-  top: 7.4%;
-  bottom: 46.6%;
-  background: linear-gradient(#101a38d4, #142644a6);
-}
-
-.garden-night-window::before {
-  left: 7.4%;
-  right: 75.6%;
-}
-
-.garden-night-window::after {
-  left: 25.8%;
-  right: 56.8%;
 }
 
 .garden-decoration {
@@ -866,6 +867,7 @@ onBeforeUnmount(() => {
   content: '';
   position: absolute;
   inset: 0;
+  clip-path: var(--window-cutout);
   mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent);
   background:
     radial-gradient(ellipse 69% 59% at 55% 61%, rgb(182 156 134 / calc(var(--ceiling-level) * 0.3)), transparent),
@@ -958,6 +960,15 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.garden-window-switch {
+  position: absolute;
+  left: 7.4%;
+  top: 7.4%;
+  width: 35.8%;
+  height: 34%;
+  border-radius: 4px;
+}
+
 .garden-desk-switch {
   position: absolute;
   left: calc(81.9% + var(--lamp-x));
@@ -973,17 +984,20 @@ onBeforeUnmount(() => {
   inset: -10px -4px;
 }
 
+.garden-window-switch:not(:disabled),
 .garden-desk-switch:not(:disabled),
 .garden-downlight:not(:disabled) {
   cursor: pointer;
   pointer-events: auto;
 }
 
+.garden-window-switch:disabled,
 .garden-desk-switch:disabled,
 .garden-downlight:disabled {
   pointer-events: none;
 }
 
+.garden-window-switch:focus-visible,
 .garden-desk-switch:focus-visible,
 .garden-downlight:focus-visible {
   outline: 2px solid rgb(var(--v-theme-primary));

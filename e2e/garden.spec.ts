@@ -497,3 +497,61 @@ test('a plant outline near the right edge cannot widen the scroll area', async (
     )
     .toBe(0);
 });
+
+test('the window slides horizontally in both directions', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem('app-theme', 'dark');
+  });
+  await page.goto('/garden');
+  const windowSwitch = page.getByRole('button', { name: 'Sliding window' });
+  const sash = page.locator('.window-sash');
+  const glazing = sash.locator('.window-glass');
+  const fixed = page.locator('.window-fixed .window-glass');
+  const scenery = page.locator('img.window-view');
+  await expect(scenery).toHaveCount(1);
+  await expect(scenery).toHaveAttribute('src', /window-outside-night/);
+  await expect(glazing).toHaveCSS('backdrop-filter', /blur/);
+  const treatment = await glazing.evaluate((pane) => getComputedStyle(pane).backdropFilter);
+  await expect(fixed).toHaveCSS('backdrop-filter', treatment);
+  const leftPane = (await fixed.boundingBox())!;
+  const outside = (await scenery.boundingBox())!;
+  const outsideX = outside.x + outside.width * 0.75;
+  const glassRight = async () => {
+    const box = (await glazing.boundingBox())!;
+    return box.x + box.width;
+  };
+  expect(await glassRight()).toBeGreaterThan(outsideX);
+  const offset = () => sash.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).m41);
+  await expect(windowSwitch).toHaveCSS('cursor', 'pointer');
+  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'false');
+  expect(await offset()).toBe(0);
+
+  await windowSwitch.click();
+  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'true');
+  const midpoint = await sash.evaluate((element) => {
+    const motion = element.getAnimations()[0];
+    motion.pause();
+    motion.currentTime = 230;
+    const middle = new DOMMatrix(getComputedStyle(element).transform).m41;
+    motion.finish();
+    return middle;
+  });
+  const open = await offset();
+  expect(open).toBeLessThan(-100);
+  expect(midpoint).toBeGreaterThan(open);
+  expect(midpoint).toBeLessThan(0);
+  expect(await glassRight()).toBeLessThan(outsideX);
+  const movingPane = (await glazing.boundingBox())!;
+  expect(Math.abs(movingPane.x - leftPane.x)).toBeLessThan(10);
+  expect(await scenery.boundingBox()).toEqual(outside);
+  await page.getByRole('button', { name: 'Light mode', exact: true }).click();
+  await expect(scenery).toHaveAttribute('src', /window-outside-day/);
+  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'true');
+
+  await windowSwitch.press('Enter');
+  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(offset).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sash).toHaveCSS('transition-duration', '0s');
+});
