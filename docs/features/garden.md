@@ -66,7 +66,7 @@ A new plant starts as a seedling. Use Add plant to pick a species, then preview 
   shadows fall almost straight down, leaning away from the nearest lamp (`nightShadow`). At night the lamps are the
   main light, so the room (warm even fill, `NIGHT.room`) is brighter than the courtyard (the usual cool moonlight, with
   lamplight spilling a little past the threshold; `paintNightMap`).
-  Woody plants' leaves (the courtyard trees, the bougainvillea) use `plants/foliage.ts` `paintFoliageLeaf`: a
+  The courtyard trees' leaves use `plants/foliage.ts` `paintFoliageLeaf`: a
   stalk, a blade folded along its midrib (lit half lighter), foreshortening, a soft contact shadow, a per-leaf
   hue (`leafVariety`, derived from a number the plant already has so shapes stay the same), no bright outline.
   Other plants keep `paintLeaf`. From the left: a
@@ -77,7 +77,7 @@ A new plant starts as a seedling. Use Add plant to pick a species, then preview 
   shelf alone, still lit from the right.
   Plants are drawn bigger than their pots (`LayoutSlot.plantScale`, shelf `PLANT_GROW` 1.15). Pothos' fullness is
   `POTHOS`, monstera's leaf count `MONSTERA` (7); no plant sets `Plant.size` now (Nhan found bigger too much).
-  The bougainvillea gets height from bonsai tiers (`TRUNK` pieces, `PADS` per tier).
+  Bougainvillea uses Maco-style SVG foliage and paper bracts above its shallow illustrated pot, with its original four growth stages.
   One light source, from above the courtyard (`lightFromRight`: pots, plants, shelf, stand, cabinet and decor are
   painted lit from the upper left and mirrored). A point in the room is lit when its ray, traced back up at the
   part of the day's slant, clears the room's edge; the courtyard is always lit. `paintLight` (the layout's light

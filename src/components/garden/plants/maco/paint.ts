@@ -1,4 +1,5 @@
 import type { PlantKey } from '..';
+import type { PlantAppearance } from '../../growth';
 import type { PlantLayers } from './pots';
 
 import { engineGrowthFor } from '../../growth';
@@ -110,12 +111,18 @@ function loadPot(document: Document, potId: string): Promise<PotArt> {
 export async function loadGardenArt(
   document: Document,
   species: PlantKey,
-  growthDays: number,
-  wilt: number,
+  { stage, growthDays, wilt }: PlantAppearance,
+  seed: number,
   hanging: boolean,
 ): Promise<GardenArt> {
   const potId = (hanging && hangingPots[species]) || plantPots[species];
   const potRequest = loadPot(document, potId);
+  if (species === 'hoagiay') {
+    const [pot, { bougainvilleaBody }] = await Promise.all([potRequest, import('./bougainvilleaArt')]);
+    const body = bougainvilleaBody(stage, seed);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 200"><g transform="translate(${pot.soil.cx} ${pot.soil.cy + 0.75})">${body}</g></svg>`;
+    return { ...pot, plant: await decodeSvg(document, svg), potBehindPlant: false };
+  }
   if (!isMacoPlant(species)) return { ...(await potRequest), potBehindPlant: false };
 
   const [pot, { PLANT_DEFS, renderPlantLayers }] = await Promise.all([potRequest, import('./engine.js')]);

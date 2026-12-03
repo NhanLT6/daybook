@@ -48,8 +48,11 @@ describe('Maco plants in Daybook', () => {
     expect(result.next.care?.wilt).toBeCloseTo(0.2);
   });
 
-  it('keeps the four stages for Daybook-only plants', () => {
-    const plant: GardenPlant = { species: 'bocongan', stage: 3, seed: 17 };
-    expect(waterPlant(plant, '2026-12-01')).toMatchObject({ status: 'watered', next: { stage: 4 } });
+  it.each(['bocongan', 'hoagiay'] as const)('keeps the four stages and saved seed for %s', (species) => {
+    const plant: GardenPlant = { species, stage: 3, seed: 17 };
+    expect(waterPlant(plant, '2026-12-01')).toMatchObject({
+      status: 'watered',
+      next: { species, stage: 4, seed: 17 },
+    });
   });
 });

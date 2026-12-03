@@ -4,7 +4,6 @@ import { cachua } from './cachua';
 import { cuc } from './cuc';
 import { dayenthao } from './dayenthao';
 import { duongxi } from './duongxi';
-import { hoagiay } from './hoagiay';
 import { hongmon } from './hongmon';
 import { lanhodiep } from './lanhodiep';
 import { MACO_PLANTS } from './maco/catalog';
@@ -23,7 +22,6 @@ export const CANVAS_PLANTS = {
   lanhodiep,
   hongmon,
   monstera,
-  hoagiay,
   dayenthao,
   moison,
   bocongan,
@@ -31,6 +29,14 @@ export const CANVAS_PLANTS = {
 };
 
 type SpeciesInfo = { name: string; done?: string; flowering?: boolean; drifts?: boolean; trails?: boolean };
-export type PlantKey = keyof typeof CANVAS_PLANTS | keyof typeof MACO_PLANTS;
+const bougainvillea = { name: 'Bougainvillea', done: 'is covered in blooms', flowering: true };
+type CanvasPlantKey = keyof typeof CANVAS_PLANTS;
+export type PlantKey = CanvasPlantKey | keyof typeof MACO_PLANTS | 'hoagiay';
+export const isCanvasPlant = (key: PlantKey): key is CanvasPlantKey =>
+  Object.prototype.hasOwnProperty.call(CANVAS_PLANTS, key);
 
-export const PLANTS: Readonly<Record<PlantKey, SpeciesInfo>> = { ...CANVAS_PLANTS, ...MACO_PLANTS };
+export const PLANTS: Readonly<Record<PlantKey, SpeciesInfo>> = {
+  ...CANVAS_PLANTS,
+  hoagiay: bougainvillea,
+  ...MACO_PLANTS,
+};

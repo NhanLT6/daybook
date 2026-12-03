@@ -1,4 +1,4 @@
-// Leaves of woody plants (trees, shrubs, the bougainvillea): one painter for all of them, built from what makes a
+// Leaves of woody plants (trees and shrubs): one painter for all of them, built from what makes a
 // small leaf read as real rather than as a flat lozenge:
 // - a short stalk, so the leaf hangs from its twig
 // - the blade folded along its midrib: the half turned to the light is lighter than the other

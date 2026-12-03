@@ -33,7 +33,7 @@ export function seeded(seed: number) {
 
 ## 2. Leaves
 
-Code: `plants/foliage.ts` (`paintFoliageLeaf`, `leafVariety`), used by the snowbell grove and the bougainvillea;
+Code: `plants/foliage.ts` (`paintFoliageLeaf`, `leafVariety`), used by the snowbell grove;
 `plants/kit.ts` (`paintLeaf`, `facing`) for the herbaceous plants.
 
 A small leaf stops looking like a flat lozenge when it has:

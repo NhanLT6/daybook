@@ -15,7 +15,7 @@ import { between, clamp, TAU } from './creatures/kit';
 import { finalGrowthDays, gardenDay, MAX_STAGE, plantAppearance } from './growth';
 import { DAYLIGHT, dayPartAt } from './layouts/daylight';
 import { HANGING_SLOTS } from './layouts/kit';
-import { PLANTS } from './plants';
+import { isCanvasPlant, PLANTS } from './plants';
 import { isMacoPlant } from './plants/maco/catalog';
 import { loadGardenArt } from './plants/maco/paint';
 import { paintPlant } from './plants/paint';
@@ -247,9 +247,15 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       entry.art = cached.art;
     }
     plantBitmaps.set(index, entry);
-    if (!isMacoPlant(plant.species)) paintPlant(c, plant.species, stage, plant.seed, slot.hangRoom);
+    if (isCanvasPlant(plant.species)) paintPlant(c, plant.species, stage, plant.seed, slot.hangRoom);
     const rim = light()?.rim;
-    void loadGardenArt(canvas.ownerDocument, plant.species, growthDays, roundedWilt, HANGING_SLOTS.includes(index))
+    void loadGardenArt(
+      canvas.ownerDocument,
+      plant.species,
+      { stage, growthDays, wilt: roundedWilt },
+      plant.seed,
+      HANGING_SLOTS.includes(index),
+    )
       .then((art) => {
         if (plantBitmaps.get(index) !== entry) return;
         if (art.plant) {
@@ -1022,7 +1028,7 @@ export function paintPlantPreview(target: HTMLCanvasElement, species: SpeciesKey
   target.height = size * ratio;
   const c = target.getContext('2d')!;
   const growthDays = isMacoPlant(species) ? finalGrowthDays(species) : 0;
-  void loadGardenArt(target.ownerDocument, species, growthDays, 0, hanging)
+  void loadGardenArt(target.ownerDocument, species, { stage: MAX_STAGE, growthDays, wilt: 0 }, 110, hanging)
     .then((art) => {
       c.setTransform(
         (ratio * size) / 200,
@@ -1035,7 +1041,7 @@ export function paintPlantPreview(target: HTMLCanvasElement, species: SpeciesKey
       c.drawImage(art.back, 0, 0, 160, 200);
       if (art.potBehindPlant) c.drawImage(art.front, 0, 0, 160, 200);
       if (art.plant) c.drawImage(art.plant, 0, 0, 160, 200);
-      else if (!isMacoPlant(species)) {
+      else if (isCanvasPlant(species)) {
         c.save();
         c.translate(art.soil.cx, art.soil.cy);
         paintPlant(c, species, MAX_STAGE, 110, 45);
