@@ -29,10 +29,26 @@ const theme = useTheme();
 
 const stage = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
+const outlineCanvas = ref<HTMLCanvasElement>();
+const draggedPot = ref<number>();
+const hoveredPot = ref<number>();
+const focusedPot = ref<number>();
+const capturedPot = ref<number>();
+const stageSize = shallowRef({ width: 0, height: 0 });
+const outlinePot = computed(() => draggedPot.value ?? focusedPot.value ?? hoveredPot.value);
+const potOffset = (index: number) =>
+  index === draggedPot.value ? positionOffset(draft.value?.[index], deskPosition(index, positions.value)) : undefined;
+const decorOffset = (key: DecorKey) =>
+  positionOffset(decorDraft.value?.key === key ? decorDraft.value.target : undefined, decorPosition(key));
+const draggedDecor = ref<DecorKey>();
+const dragBlocked = ref(false);
 const scene = shallowRef<GardenScene>();
 const draft = shallowRef<Record<number, DeskPosition> | null>(null);
 const decorDraft = shallowRef<{ key: DecorKey; target: DeskPosition } | null>(null);
 const decorPosition = (key: DecorKey) => decor.value[key] ?? decorOrigin(key);
+const decorationStyles = computed(() =>
+  Object.fromEntries(DECOR_KEYS.map((key) => [key, decorStyle(key, decorPosition(key))])),
+);
 const displayedDecor = (key: DecorKey) =>
   decorDraft.value?.key === key ? decorDraft.value.target : decorPosition(key);
 const decorFootprints = (except?: DecorKey) =>
@@ -145,7 +161,7 @@ const paintPreview = (el: unknown, species: SpeciesKey) => {
 const slotFromEvent = (event: MouseEvent) => {
   if (!scene.value || !canvas.value) return -1;
   const rect = canvas.value.getBoundingClientRect();
-  return scene.value.slotAt(event.clientX - rect.left, event.clientY - rect.top);
+  return scene.value.slotAt(event.clientX - rect.left, event.clientY - rect.top, !editing.value);
 };
 
 const onClick = (event: MouseEvent) => {
@@ -181,7 +197,7 @@ const onDoubleClick = (event: MouseEvent) => {
   });
 };
 
-// Drag the pot by its foot, keeping the initial grab offset as the scene scrolls.
+// Both pots and decorations keep the original grab offset while the scene scrolls.
 let drag: {
   id: number;
   index: number;
@@ -189,10 +205,19 @@ let drag: {
   offset: DeskPosition;
   startX: number;
   startY: number;
+  scrollBounds: DOMRect;
   moved: boolean;
 } | null = null;
+let blankPan: { id: number; x: number; left: number } | null = null;
 let pointer: DeskPosition | null = null;
+let pointerChanged = false;
 let scrollFrame = 0;
+
+function positionOffset(current: DeskPosition | undefined, origin: DeskPosition) {
+  if (!current) return undefined;
+  const { width, height } = stageSize.value;
+  return `translate3d(${(current.x - origin.x) * width}px, ${(current.y - origin.y) * height}px, 0)`;
+}
 
 function pointAt(clientX: number, clientY: number): DeskPosition {
   const rect = stage.value!.getBoundingClientRect();
@@ -200,13 +225,19 @@ function pointAt(clientX: number, clientY: number): DeskPosition {
 }
 
 function startDrag(event: PointerEvent) {
-  if (!editing.value || drag || event.button !== 0 || !scene.value || scene.value.isPouring()) return;
+  if (!editing.value || drag || blankPan || event.button !== 0 || !scene.value || scene.value.isPouring()) return;
   const target = event.target as HTMLElement;
   const decoration = target.closest<HTMLElement>('[data-decor]')?.dataset.decor as DecorKey | undefined;
-  const handle = target.closest<HTMLElement>('[data-pot]');
-  if (!decoration && !handle && event.pointerType !== 'mouse') return;
-  const index = decoration ? -1 : handle ? Number(handle.dataset.pot) : slotFromEvent(event);
-  if (!decoration && !plants.value[index]) return;
+  const index = decoration ? -1 : slotFromEvent(event);
+  const container = stage.value?.parentElement;
+  if (!container) return;
+  if (!decoration && !plants.value[index]) {
+    if (event.pointerType === 'touch' && container.scrollWidth > container.clientWidth) {
+      blankPan = { id: event.pointerId, x: event.clientX, left: container.scrollLeft };
+      stage.value?.setPointerCapture(event.pointerId);
+    }
+    return;
+  }
   const point = pointAt(event.clientX, event.clientY);
   const origin = decoration ? decorPosition(decoration) : deskPosition(index, positions.value);
   drag = {
@@ -216,56 +247,83 @@ function startDrag(event: PointerEvent) {
     offset: { x: origin.x - point.x, y: origin.y - point.y },
     startX: event.clientX,
     startY: event.clientY,
+    scrollBounds: container.getBoundingClientRect(),
     moved: false,
   };
   stage.value?.setPointerCapture(event.pointerId);
 }
 
-function updateDrag() {
+function updateDrag(allowSwap = false) {
   if (!drag?.moved || !pointer) return;
   const point = pointAt(pointer.x, pointer.y);
   const destination = { x: point.x + drag.offset.x, y: point.y + drag.offset.y };
+  // When the pointer crosses an obstruction, keep the last valid preview in place.
   if (drag.decor) {
     const target = decorPlacement(drag.decor, destination);
-    decorDraft.value = target ? { key: drag.decor, target } : null;
+    dragBlocked.value = !target;
+    const previous = decorDraft.value?.target;
+    if (target && (previous?.x !== target.x || previous.y !== target.y)) decorDraft.value = { key: drag.decor, target };
     return;
   }
-  const next = deskDrop(destination, drag.index, positions.value, occupiedIndices.value, decorFootprints());
+
+  const next = deskDrop(destination, drag.index, positions.value, occupiedIndices.value, decorFootprints(), allowSwap);
+  dragBlocked.value = !next;
+  if (!next) return;
   const last = draft.value?.[drag.index];
-  const target = next?.[drag.index];
-  if (last?.x !== target?.x || last?.y !== target?.y) draft.value = next;
+  const target = next[drag.index];
+  if (last?.x !== target.x || last?.y !== target.y) draft.value = next;
 }
 
 function panWhileDragging() {
   const container = stage.value?.parentElement;
   if (!drag?.moved || !pointer || !container) return;
-  const rect = container.getBoundingClientRect();
+  const rect = drag.scrollBounds;
   const offset = pointer.x < rect.left + 36 ? -8 : pointer.x > rect.right - 36 ? 8 : 0;
-  if (offset) {
-    container.scrollLeft += offset;
-    updateDrag();
-  }
+  const before = offset ? container.scrollLeft : 0;
+  if (offset) container.scrollLeft += offset;
+  if (pointerChanged || (offset && container.scrollLeft !== before)) updateDrag();
+  pointerChanged = false;
   scrollFrame = requestAnimationFrame(panWhileDragging);
 }
 
-function moveDrag(event: PointerEvent) {
-  if (event.pointerType === 'mouse') {
-    if (pending.value) previewPlacement(pointAt(event.clientX, event.clientY));
-    else if (!drag) plantHovered.value = slotFromEvent(event) >= 0;
+function moveDrag(event: PointerEvent, allowSwap = false) {
+  if (blankPan?.id === event.pointerId && stage.value?.parentElement) {
+    stage.value.parentElement.scrollLeft = blankPan.left + blankPan.x - event.clientX;
+    return;
+  }
+  if (event.pointerType === 'mouse' && !drag) {
+    if (pending.value) {
+      previewPlacement(pointAt(event.clientX, event.clientY));
+    } else {
+      const target = event.target as HTMLElement;
+      const index = target.closest('[data-decor]') ? -1 : slotFromEvent(event);
+      plantHovered.value = index >= 0;
+      hoveredPot.value = editing.value && index >= 0 ? index : undefined;
+    }
   }
   if (drag?.id !== event.pointerId) return;
   pointer = { x: event.clientX, y: event.clientY };
+  pointerChanged = true;
   if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 5) {
     drag.moved = true;
+    hoveredPot.value = undefined;
+    focusedPot.value = undefined;
+    draggedDecor.value = drag.decor;
+    draggedPot.value = drag.decor ? undefined : drag.index;
     scrollFrame = requestAnimationFrame(panWhileDragging);
   }
-  updateDrag();
+  if (allowSwap) updateDrag(true);
 }
 
 function cancelDrag() {
-  const id = drag?.id;
+  const id = drag?.id ?? blankPan?.id;
   drag = null;
+  blankPan = null;
   pointer = null;
+  pointerChanged = false;
+  draggedPot.value = undefined;
+  draggedDecor.value = undefined;
+  dragBlocked.value = false;
   draft.value = null;
   decorDraft.value = null;
   cancelAnimationFrame(scrollFrame);
@@ -273,8 +331,10 @@ function cancelDrag() {
 }
 
 function endDrag(event: PointerEvent) {
+  if (blankPan?.id === event.pointerId) cancelDrag();
   if (drag?.id !== event.pointerId) return;
-  moveDrag(event);
+  // Swapping is intentional on release. Passing over a pot leaves it in place.
+  moveDrag(event, true);
   if (draft.value) placePots(draft.value);
   if (decorDraft.value) placeDecor(decorDraft.value.key, decorDraft.value.target);
   cancelDrag();
@@ -346,6 +406,8 @@ function moveDecorWithKeyboard(event: KeyboardEvent, key: DecorKey) {
 
 watch(editing, (active) => {
   cancelDrag();
+  hoveredPot.value = undefined;
+  focusedPot.value = undefined;
   if (active) say('Drag plants or decorations to move them. Drop a pot on another pot to swap.');
 });
 
@@ -372,13 +434,15 @@ onMounted(() => {
     nightFilterId,
     getPlants: () => scenePlants.value,
     getPreviewIndex: () => preview.value?.index,
+    getHiddenPot: () => capturedPot.value,
     onSlotsChanged: (slots) => (visibleSlots.value = slots),
     layout: {
       slots: (width, height) => {
+        if (stageSize.value.width !== width || stageSize.value.height !== height) stageSize.value = { width, height };
         const placement = preview.value;
         const layout = placement?.position
           ? { ...positions.value, [placement.index]: placement.position }
-          : (draft.value ?? positions.value);
+          : positions.value;
         return deskSlots(width, height, layout);
       },
     },
@@ -387,7 +451,15 @@ onMounted(() => {
 });
 
 watch(dark, (value) => scene.value?.setDark(value));
-watch([draft, positions, preview, occupiedIndices], () => scene.value?.refreshSlots());
+watch([positions, preview, occupiedIndices], () => scene.value?.refreshSlots());
+watch(
+  [outlinePot, positions, stageSize],
+  ([index]) => {
+    const surface = outlineCanvas.value;
+    capturedPot.value = index !== undefined && surface && scene.value?.capturePot(index, surface) ? index : undefined;
+  },
+  { flush: 'post' },
+);
 useResizeObserver(stage, () => scene.value?.resize());
 
 onBeforeUnmount(() => {
@@ -400,7 +472,12 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="garden"
-    :class="{ 'garden--dark': dark, 'garden--editing': editing, 'garden--placing': pending }"
+    :class="{
+      'garden--dark': dark,
+      'garden--editing': editing,
+      'garden--placing': pending,
+      'garden--blocked': dragBlocked,
+    }"
     :style="{
       '--desk-image': `url(${deskBackground})`,
       '--decor-image': `url(${decorSource})`,
@@ -415,6 +492,7 @@ onBeforeUnmount(() => {
       ref="stage"
       class="garden-stage"
       @pointerdown="startDrag"
+      @pointerleave="hoveredPot = undefined"
       @pointermove="moveDrag"
       @pointerup="endDrag"
       @pointercancel="cancelDrag"
@@ -425,6 +503,7 @@ onBeforeUnmount(() => {
       <span
         v-for="slot in occupiedSlots"
         :key="slot.index"
+        v-show="draggedPot !== slot.index"
         class="garden-pot-shadow"
         :style="{
           left: slot.x + 'px',
@@ -459,8 +538,16 @@ onBeforeUnmount(() => {
         @dblclick="onDoubleClick"
       />
 
-      <div v-for="key in DECOR_KEYS" :key="key" class="garden-decoration" :style="decorStyle(key, displayedDecor(key))">
-        <span class="garden-decoration-art" aria-hidden="true" />
+      <div
+        v-for="key in DECOR_KEYS"
+        :key="key"
+        class="garden-decoration"
+        :class="{ 'garden-decoration--dragged': draggedDecor === key }"
+        :style="{ ...decorationStyles[key], transform: decorOffset(key) }"
+      >
+        <div class="garden-decoration-figure" aria-hidden="true">
+          <span class="garden-decoration-art" />
+        </div>
         <button
           v-if="editing"
           class="garden-decoration-handle"
@@ -471,6 +558,17 @@ onBeforeUnmount(() => {
           @keydown="moveDecorWithKeyboard($event, key)"
         />
       </div>
+
+      <canvas
+        ref="outlineCanvas"
+        class="garden-pot-outline"
+        :class="{ 'garden-pot-outline--active': capturedPot !== undefined }"
+        :style="{
+          transform: capturedPot !== undefined ? potOffset(capturedPot) : undefined,
+          '--pot-tone': dark ? `url(#${nightFilterId})` : 'brightness(1)',
+        }"
+        aria-hidden="true"
+      />
 
       <div v-if="dark || deskLit" class="garden-lights" aria-hidden="true">
         <span v-if="deskLit" class="garden-desk-bulb" />
@@ -519,10 +617,15 @@ onBeforeUnmount(() => {
           :key="slot.index"
           type="button"
           class="garden-move-pot"
-          :data-pot="slot.index"
-          :style="{ left: slot.x + 'px', top: slot.soilY + slot.pot.height * slot.scale * 0.52 + 'px' }"
+          :style="{
+            left: slot.x + 'px',
+            top: slot.soilY + slot.pot.height * slot.scale * 0.52 + 'px',
+            transform: potOffset(slot.index),
+          }"
           :aria-label="`Move ${SPECIES[plants[slot.index]!.species].name}`"
           title="Drag or use the arrow keys to move"
+          @focus="focusedPot = slot.index"
+          @blur="focusedPot = undefined"
           @keydown="moveWithKeyboard($event, slot.index)"
         />
       </template>
@@ -634,6 +737,7 @@ onBeforeUnmount(() => {
   width: max(780px, min(100cqw, 177.7778cqh));
   aspect-ratio: 16 / 9;
   margin: auto;
+  overflow-x: clip;
 }
 
 .garden-backdrop {
@@ -695,9 +799,24 @@ onBeforeUnmount(() => {
   background: radial-gradient(ellipse, #30281e46, transparent 70%);
 }
 
-.garden-decoration-art {
+.garden-decoration-figure,
+.garden-decoration-art,
+.garden-pot-outline {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+}
+
+.garden-pot-outline {
+  inset: auto;
+  display: none;
+}
+
+.garden-pot-outline--active {
+  display: block;
+}
+
+.garden-decoration-art {
   background-image: var(--decor-image);
   background-size: var(--decor-size);
   background-position: var(--decor-offset);
@@ -715,13 +834,19 @@ onBeforeUnmount(() => {
   cursor: pointer;
   pointer-events: auto;
   touch-action: none;
+  clip-path: var(--decor-clip);
 }
 
-.garden-decoration-handle:hover,
-.garden-decoration-handle:focus-visible {
-  border-radius: 6px;
-  outline: 1px dashed rgb(var(--v-theme-primary));
-  outline-offset: 2px;
+.garden-decoration:has(.garden-decoration-handle:is(:hover, :focus-visible)) .garden-decoration-figure,
+.garden-decoration--dragged .garden-decoration-figure,
+.garden-pot-outline--active {
+  filter: var(--pot-tone, brightness(1)) drop-shadow(0 0 1px var(--drag-outline, #f5ffe5))
+    drop-shadow(0 0 1px var(--drag-outline, #f5ffe5));
+}
+
+.garden--blocked .garden-decoration--dragged,
+.garden--blocked .garden-pot-outline--active {
+  --drag-outline: #ffd28a;
 }
 
 .garden-lights {
@@ -887,21 +1012,17 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.garden--editing .garden-canvas {
+  touch-action: none;
+}
+
 .garden-move-pot {
   position: absolute;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  border: 1px solid #ffecb8;
-  box-shadow: 0 0 0 1px #2c281e75;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.garden-move-pot:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 3px;
+  translate: -50% -50%;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .garden-controls {

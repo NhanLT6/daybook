@@ -104,12 +104,13 @@ export function deskDrop(
   positions: Record<number, DeskPosition>,
   occupied: number[],
   decor: DeskFootprint[],
+  allowSwap = true,
 ): Record<number, DeskPosition> | null {
   const origin = deskPosition(index, positions);
   const others = occupied
     .filter((other) => other !== index)
     .map((other) => ({ index: other, ...deskPosition(other, positions) }));
-  const target = others.find(({ x, y }) => Math.abs(x - point.x) < 0.021 && Math.abs(y - point.y) < 0.027);
+  const target = allowSwap && others.find(({ x, y }) => Math.abs(x - point.x) < 0.021 && Math.abs(y - point.y) < 0.027);
   if (target && !decor.some((object) => overlaps(target, POT_SIZE, object) || overlaps(origin, POT_SIZE, object)))
     return { ...positions, [index]: { x: target.x, y: target.y }, [target.index]: origin };
 

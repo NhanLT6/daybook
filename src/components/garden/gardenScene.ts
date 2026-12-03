@@ -45,6 +45,7 @@ export interface GardenSceneOptions {
   nightFilterId: string;
   getPlants: () => (GardenPlant | null)[];
   getPreviewIndex?: () => number | undefined;
+  getHiddenPot?: () => number | undefined;
   onSlotsChanged?: (slots: readonly LayoutSlot[]) => void;
   // Where the pots stand and how the scene is lit
   layout: GardenLayout;
@@ -54,7 +55,8 @@ export interface GardenScene {
   resize: () => void;
   refreshSlots: () => void;
   setDark: (dark: boolean) => void;
-  slotAt: (x: number, y: number) => number;
+  slotAt: (x: number, y: number, allowNearby?: boolean) => number;
+  capturePot: (index: number, canvas: HTMLCanvasElement) => boolean;
   slotAnchor: (index: number) => { x: number; y: number };
   pulse: (index: number) => void;
   pour: (index: number, before: PlantAppearance) => void;
@@ -397,6 +399,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
 
     paintedPlants.clear();
+    const hiddenPot = options.getHiddenPot?.();
     for (const slot of slots) {
       const { index, x } = slot;
       if (!state.plants[index]) {
@@ -405,12 +408,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       }
       const { art, bitmap } = plantVisual(index);
       if (!art) continue;
-      const preview = index === options.getPreviewIndex?.();
-      c.save();
-      if (preview) c.globalAlpha = 0.67;
-      paintPotLayer(c, art.back, slot, art);
-      if (art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
-      if (!preview) paintCreatures(c, time, index);
 
       const pulse = pulses.get(index) || 0;
       const grow = 1 + Math.sin(pulse * Math.PI) * 0.12;
@@ -424,15 +421,17 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
         direction: plantDirection(art),
       };
       paintedPlants.set(index, painted);
-      c.save();
-      c.globalAlpha *= lift.alpha;
-      c.translate(painted.x, painted.y);
-      c.rotate(painted.angle);
-      c.scale(painted.scale * painted.direction, painted.scale);
-      c.drawImage(bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
-      c.restore();
-      if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
-      c.restore();
+      if (index !== hiddenPot) {
+        const preview = index === options.getPreviewIndex?.();
+        c.save();
+        if (preview) c.globalAlpha = 0.67;
+        paintPotLayer(c, art.back, slot, art);
+        if (art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
+        if (!preview) paintCreatures(c, time, index);
+        paintFoliage(c, painted, lift.alpha);
+        if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
+        c.restore();
+      }
       if (pulse > 0) pulses.set(index, Math.max(0, pulse - 0.025));
     }
 
@@ -756,6 +755,56 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
   }
 
+  function paintFoliage(c: Ctx, painted: PaintedPlant, alpha = 1) {
+    c.save();
+    c.globalAlpha *= alpha;
+    c.translate(painted.x, painted.y);
+    c.rotate(painted.angle);
+    c.scale(painted.scale * painted.direction, painted.scale);
+    c.drawImage(painted.bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
+    c.restore();
+  }
+
+  // Render only the grabbed pot's bounds once. Pointer moves translate this canvas as a single layer.
+  function capturePot(index: number, image: HTMLCanvasElement) {
+    const slot = slotByIndex.get(index);
+    if (!slot || !state.plants[index]) return false;
+    const { art, bitmap } = plantVisual(index);
+    if (!art) return false;
+    const painted = paintedPlants.get(index) ?? {
+      bitmap,
+      x: slot.x,
+      y: soilYOf(slot, art),
+      angle: 0,
+      scale: plantScaleOf(index),
+      direction: plantDirection(art),
+    };
+    const ratio = pixelRatio();
+    const pot = potScale(slot, art);
+    const half = Math.ceil(Math.max(112 * painted.scale, art.width * pot));
+    const left = Math.floor(painted.x - half);
+    const top = Math.floor(painted.y - 140 * painted.scale);
+    const imageWidth = half * 2 + 2;
+    const imageHeight = Math.ceil(Math.max(PLANT_BITMAP_HEIGHT * painted.scale, 200 * pot) + 24);
+    image.width = Math.ceil(imageWidth * ratio);
+    image.height = Math.ceil(imageHeight * ratio);
+    Object.assign(image.style, {
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${imageWidth}px`,
+      height: `${imageHeight}px`,
+    });
+    const c = image.getContext('2d')!;
+    c.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
+    paintPotLayer(c, art.back, slot, art);
+    if (art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
+    paintFoliage(c, painted);
+    if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
+    return true;
+  }
+
+  const foliageAlpha = new WeakMap<HTMLCanvasElement, Uint8Array>();
+
   function hitsFoliage(plant: PaintedPlant, x: number, y: number) {
     const { bitmap, angle, scale, direction } = plant;
     const dx = x - plant.x;
@@ -773,14 +822,23 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const bottom = Math.min(bitmap.height, Math.ceil(py + radius));
     if (left >= right || top >= bottom) return false;
 
-    const pixels = bitmap.getContext('2d')!.getImageData(left, top, right - left, bottom - top).data;
-    for (let alpha = 3; alpha < pixels.length; alpha += 4) {
-      if (pixels[alpha] >= 96) return true;
+    let alpha = foliageAlpha.get(bitmap);
+    if (!alpha) {
+      const data = bitmap.getContext('2d')!.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      alpha = new Uint8Array(bitmap.width * bitmap.height);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3];
+      foliageAlpha.set(bitmap, alpha);
+    }
+    for (let row = top; row < bottom; row++) {
+      const offset = row * bitmap.width;
+      for (let column = left; column < right; column++) {
+        if (alpha[offset + column] >= 96) return true;
+      }
     }
     return false;
   }
 
-  function slotAt(x: number, y: number) {
+  function slotAt(x: number, y: number, allowNearby = true) {
     let found = -1;
     let best = 40;
     // Start with the plants painted in front, so overlapping foliage or pots pick the visible plant.
@@ -796,6 +854,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
       const painted = paintedPlants.get(index);
       if (painted && hitsFoliage(painted, x, y)) return index;
+      if (!allowNearby) continue;
 
       const potCenter = soilY + potDepth / 2;
       const distance = Math.hypot(x - slot.x, (y - potCenter) * (40 / Math.max(40, potDepth / 2)));
@@ -936,6 +995,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       if (width) buildBackdrop();
     },
     slotAt,
+    capturePot,
     slotAnchor(index) {
       const slot = slotOf(index);
       return { x: slot.x, y: soilYOf(slot) };

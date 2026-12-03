@@ -36,6 +36,7 @@ A new plant starts as a seedling. Use Add plant to pick a species, then preview 
   dropping onto another pot swaps their positions. Positions are saved with the garden. The arrow
   keys also move a focused pot.
 - Arrange plants also allows moving decorative objects and books between shelves and the desk. The desk lamp stays on the desk, and its pool of light follows it. Decoration positions are saved with the garden.
+- While dragging across an obstruction, an item stays at its last clear position. Grab the artwork directly to move a plant or decoration. The outline follows the silhouette and turns amber at a blocked position. Passing over a pot leaves it still, and releasing directly on it swaps the pots.
 - Dark mode lights three recessed ceiling spots and the desk lamp, with warm light bounced off the walls and desk and a cool night view through the window. Click a ceiling light or the desk lamp to toggle it.
 - Settings enables or disables the Garden page. Old layout preferences are ignored. The nine desk slots use plant
   indices 0–8. Saved plants in the former hanging slots 9–10 stay in storage.

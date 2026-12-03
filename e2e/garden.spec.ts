@@ -320,7 +320,10 @@ test('shelf decorations and the desk lamp move independently and keep their posi
   const scene = (await page.locator('.garden-canvas').boundingBox())!;
   const dragDecor = async (name: string, from: [number, number], to: [number, number]) => {
     const button = (await page.getByRole('button', { name: `Move ${name}` }).boundingBox())!;
-    const grab = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+    const grab =
+      name === 'Desk lamp'
+        ? { x: button.x + button.width * 0.64, y: button.y + button.height * 0.94 }
+        : { x: button.x + button.width / 2, y: button.y + button.height / 2 };
     await page.mouse.move(grab.x, grab.y);
     await page.mouse.down();
     await page.mouse.move(grab.x + (to[0] - from[0]) * scene.width, grab.y + (to[1] - from[1]) * scene.height, {
@@ -344,4 +347,153 @@ test('shelf decorations and the desk lamp move independently and keep their posi
   await page.reload();
   expect((await saved()).jar.x).toBeCloseTo(0.81, 2);
   expect((await saved()).lamp.y).toBeCloseTo(0.885, 2);
+});
+
+test('a dragged pot holds its last clear position across another pot, then resumes', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem(
+      'garden',
+      JSON.stringify({
+        plants: [
+          { species: 'monstera', stage: 4, seed: 123 },
+          { species: 'rose', stage: 4, seed: 456 },
+        ],
+        positions: { 0: { x: 0.763, y: 0.456 }, 1: { x: 0.85, y: 0.456 } },
+      }),
+    );
+  });
+  await page.goto('/garden');
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const pot = page.getByRole('button', { name: 'Move Monstera' });
+  const other = page.getByRole('button', { name: 'Move Rose' });
+  const scene = (await page.locator('.garden-canvas').boundingBox())!;
+  const first = (await pot.boundingBox())!;
+  const fixed = (await other.boundingBox())!;
+  const y = first.y + first.height / 2;
+  const toX = (x: number) => scene.x + x * scene.width;
+  await page.mouse.move(toX(0.763), y);
+  await page.mouse.down();
+  await page.mouse.move(toX(0.795), y);
+  const outline = page.locator('.garden-pot-outline');
+  await expect(outline).toBeVisible();
+  await expect(outline).toHaveCSS('filter', /drop-shadow/);
+  await expect(pot).toHaveCSS('opacity', '0');
+  await expect.poll(async () => (await pot.boundingBox())!.x).toBeGreaterThan(first.x + 10);
+  const snapshot = () =>
+    outline.evaluate((node) => {
+      const element = node as HTMLCanvasElement;
+      const pixels = element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data;
+      let opaque = 0;
+      for (let index = 3; index < pixels.length; index += 4) if (pixels[index]) opaque++;
+      return { width: element.width, height: element.height, opaque };
+    });
+  const cutout = await snapshot();
+  expect(cutout.opaque).toBeGreaterThan(0);
+  expect(cutout.width).toBeLessThan(scene.width);
+  const clear = (await pot.boundingBox())!.x;
+
+  await page.mouse.move(toX(0.85), y);
+  await expect(page.locator('.garden')).toHaveClass(/garden--blocked/);
+  expect((await pot.boundingBox())!.x).toBeCloseTo(clear, 0);
+  expect((await other.boundingBox())!.x).toBeCloseTo(fixed.x, 0);
+
+  await page.mouse.move(toX(0.914), y);
+  await expect(page.locator('.garden')).not.toHaveClass(/garden--blocked/);
+  await expect.poll(async () => (await pot.boundingBox())!.x).toBeGreaterThan(clear + 20);
+  expect(await snapshot()).toEqual(cutout);
+  await page.mouse.up();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).positions[0].x)).toBeCloseTo(0.914, 2);
+  await expect(page.locator('.garden-pot-outline')).toBeHidden();
+});
+
+test('a decoration keeps its position while blocked and shows a contour highlight', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('gardenEnabled', 'true'));
+  await page.goto('/garden');
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const jar = page.getByRole('button', { name: 'Move Ceramic jar' });
+  const scene = (await page.locator('.garden-canvas').boundingBox())!;
+  const box = (await jar.boundingBox())!;
+  const y = box.y + box.height / 2;
+  const x = box.x + box.width / 2;
+  const to = (at: number) => x + (at - 1182 / 1672) * scene.width;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(to(0.754), y);
+  const active = page.locator('.garden-decoration--dragged .garden-decoration-figure');
+  await expect(active).toHaveCSS('filter', /drop-shadow/);
+  await expect.poll(async () => (await jar.boundingBox())!.x).toBeGreaterThan(box.x + 20);
+  const clear = (await jar.boundingBox())!.x;
+  await page.mouse.move(to(1100 / 1672), y);
+  await expect(page.locator('.garden')).toHaveClass(/garden--blocked/);
+  expect((await jar.boundingBox())!.x).toBeCloseTo(clear, 0);
+  await page.mouse.up();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).decor.jar.x)).toBeCloseTo(0.754, 2);
+});
+test.describe('arranging plants with touch', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('drag starts on the plant itself', async ({ page, context }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('gardenEnabled', 'true');
+      localStorage.setItem(
+        'garden',
+        JSON.stringify({
+          plants: [{ species: 'monstera', stage: 4, seed: 123 }],
+          positions: { 0: { x: 0.1, y: 0.88 } },
+        }),
+      );
+    });
+    await page.goto('/garden');
+    await page.getByRole('button', { name: 'Arrange plants' }).tap();
+    const plant = page.getByRole('button', { name: 'Move Monstera' });
+    await expect(plant).toHaveCSS('pointer-events', 'none');
+    const box = (await plant.boundingBox())!;
+    const canvas = (await page.locator('.garden-canvas').boundingBox())!;
+    const start = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    const end = { x: Math.round(start.x + canvas.width * 0.09), y: start.y };
+    const client = await context.newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+    await expect(page.locator('.garden-pot-outline')).toBeVisible();
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).positions[0].x))
+      .toBeCloseTo(0.19, 2);
+  });
+});
+
+test('a plant outline near the right edge cannot widen the scroll area', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem(
+      'garden',
+      JSON.stringify({
+        plants: [{ species: 'monstera', stage: 4, seed: 123 }],
+        positions: { 0: { x: 0.95, y: 0.9 } },
+      }),
+    );
+  });
+  await page.goto('/garden');
+  const garden = page.locator('.garden');
+  const excess = () => garden.evaluate((element) => element.scrollWidth - element.clientWidth);
+  await expect.poll(excess).toBe(0);
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const box = (await page.getByRole('button', { name: 'Move Monstera' }).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('.garden-pot-outline')).toBeVisible();
+  await expect.poll(excess).toBe(0);
+  await page.getByRole('button', { name: 'Done arranging' }).click();
+  await expect(page.locator('.garden-pot-outline')).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect.poll(excess).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      garden.evaluate(
+        (element) => element.scrollWidth - element.querySelector<HTMLElement>('.garden-stage')!.clientWidth,
+      ),
+    )
+    .toBe(0);
 });
