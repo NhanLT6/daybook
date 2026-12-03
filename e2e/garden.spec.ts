@@ -40,19 +40,22 @@ test('Garden is opt-in, has its own page, and keeps plants when hidden', async (
   expect(
     await canvas.evaluate((element: HTMLCanvasElement) => element.getContext('2d')!.getImageData(0, 0, 1, 1).data[3]),
   ).toBe(0);
-  await expect(page.locator('.garden-drop-count')).toHaveText('1');
   await page.screenshot({ path: test.info().outputPath('garden-layout-desktop.png') });
   await expect(page.locator('.garden-heading, .garden-footer, .garden-caption')).toHaveCount(0);
   const fullscreen = (await page.getByRole('button', { name: 'Fullscreen', exact: true }).boundingBox())!;
   expect(fullscreen.y).toBe(24);
   expect(fullscreen.x + fullscreen.width).toBe(box.x + box.width - 16);
-  await expect(page.getByRole('button', { name: /^Add plant to slot / })).toHaveCount(9);
-  await page.getByRole('button', { name: 'Add plant to slot 1' }).click();
+  await expect(page.getByRole('button', { name: /^Add plant to slot / })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add plant', exact: true }).click();
   await page.getByRole('button', { name: 'Monstera', exact: true }).click();
+  await expect(page.getByText('Pick a plant', { exact: true })).toBeHidden();
+  await page.mouse.move(box.x + 0.714 * box.width, box.y + 0.3 * box.height);
+  await expect(page.locator('.garden-placement-marker')).toBeVisible();
+  await page.mouse.click(box.x + 0.714 * box.width, box.y + 0.3 * box.height);
   await expectOnePlant(page);
   const slot = deskLayout.slots(box.width, box.height)[0];
   await canvas.click({ position: { x: slot.x, y: slot.soilY } });
-  await expect(page.locator('.garden-drop-count')).toHaveText('0');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[0].stage)).toBe(2);
   await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
   await expect(page.locator('.app-rail-shell')).toHaveCount(0);
   await expect(page.locator('.garden-page--focus')).toBeVisible();
@@ -79,9 +82,10 @@ test('Garden fits mobile, hides the top bar in fullscreen, and exits with its bu
   const normal = (await page.locator('.garden-canvas').boundingBox())!;
   expect(normal.width).toBe(780);
   expect(normal.height).toBeCloseTo(439, 0);
-  await expect(page.locator('.garden-drop-count')).toBeInViewport();
-  await page.getByRole('button', { name: 'Add plant to slot 2' }).scrollIntoViewIfNeeded();
-  await expect(page.getByRole('button', { name: 'Add plant to slot 2' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Arrange plants' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Add plant', exact: true })).toBeInViewport();
+  await page.getByRole('button', { name: 'Ceiling light 3' }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole('button', { name: 'Ceiling light 3' })).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath('garden-layout-mobile.png') });
   await expect(page.locator('.chat-bar-spacer')).toHaveCount(0);
   await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
@@ -158,8 +162,6 @@ test.describe('plant actions on a touchscreen', () => {
 
     await page.goto('/garden');
     const canvas = page.locator('.garden-canvas');
-    const count = page.locator('.garden-drop-count');
-    await expect(count).toHaveText('3');
     const box = (await canvas.boundingBox())!;
     const slots = deskLayout.slots(box.width, box.height);
 
@@ -192,10 +194,14 @@ test.describe('plant actions on a touchscreen', () => {
     const foliageTap = async (index: number) => page.touchscreen.tap(...(await foliagePoint(index)));
 
     await foliageTap(4);
-    await expect(count).toHaveText('2');
+    const growth = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[4].care.growthDays);
+    await expect.poll(growth).toBe(16);
     await expect
-      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).plants[4].care.growthDays))
-      .toBeGreaterThan(0);
+      .poll(async () => {
+        await foliageTap(4);
+        return growth();
+      })
+      .toBe(17);
 
     await foliageTap(5);
     await expect(page.getByText(/Double-click to plant something new/)).toBeVisible();
@@ -209,6 +215,133 @@ test.describe('plant actions on a touchscreen', () => {
     expect(await plantAtSlot()).toBeNull();
     await page.getByRole('button', { name: 'Rose', exact: true }).tap();
     await expect.poll(plantAtSlot).toBe('rose');
-    await expect(count).toHaveText('2');
   });
+});
+
+test('Edit snaps a pot to a shelf, permits free placement on the desk, and saves its position', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('gardenEnabled', 'true'));
+  await page.goto('/garden');
+  await page.getByRole('button', { name: 'Add plant', exact: true }).click();
+  await page.getByRole('button', { name: 'Monstera', exact: true }).click();
+  await expect(page.getByText('Pick a plant', { exact: true })).toBeHidden();
+  const canvas = (await page.locator('.garden-canvas').boundingBox())!;
+  await page.mouse.move(canvas.x + 0.784 * canvas.width, canvas.y + 0.47 * canvas.height);
+  await expect(page.locator('.garden-placement-marker')).toBeVisible();
+  await page.getByRole('button', { name: 'Place plant', exact: true }).click();
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const pot = page.getByRole('button', { name: 'Move Monstera' });
+  const move = async (x: number, y: number, oldFoot: number) => {
+    const box = (await pot.boundingBox())!;
+    const grabY = box.y + box.height / 2;
+    const offset = canvas.y + oldFoot * canvas.height - grabY;
+    await page.mouse.move(box.x + box.width / 2, grabY);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + x * canvas.width, canvas.y + y * canvas.height - offset, { steps: 12 });
+    await page.mouse.up();
+  };
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).positions[0]);
+  await move(0.84, 0.47, 0.456);
+  await expect.poll(saved).toMatchObject({ y: 0.456 });
+  expect((await saved()).x).toBeCloseTo(0.84, 2);
+  await move(0.055, 0.88, 0.456);
+  await expect.poll(async () => (await saved()).y).toBeCloseTo(0.88, 2);
+  await page.keyboard.press('Escape');
+  await expect(pot).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  await expect(pot).toBeVisible();
+  expect((await saved()).x).toBeCloseTo(0.055, 2);
+});
+
+test('touch placement previews a free desk position before saving', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ hasTouch: true, baseURL, viewport: { width: 390, height: 844 } });
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('gardenEnabled', 'true');
+      localStorage.setItem('notificationGreetingFirstSeenAt', '1');
+    });
+    await page.goto('/garden');
+    await page.getByRole('button', { name: 'Add plant', exact: true }).tap();
+    await page.getByRole('button', { name: 'Monstera', exact: true }).tap();
+    await expect(page.getByText('Pick a plant', { exact: true })).toBeHidden();
+    const canvas = (await page.locator('.garden-canvas').boundingBox())!;
+    const place = page.getByRole('button', { name: 'Place plant', exact: true });
+    await page.touchscreen.tap(canvas.x + 0.2 * canvas.width, canvas.y + 0.5 * canvas.height);
+    await expect(place).toBeDisabled();
+    await page.touchscreen.tap(canvas.x + 0.09 * canvas.width, canvas.y + 0.87 * canvas.height);
+    await expect(page.locator('.garden-placement-marker')).toBeVisible();
+    expect(await page.locator('.garden-pot-shadow').count()).toBe(0);
+    await place.tap();
+    await expectOnePlant(page);
+  } finally {
+    await page.close();
+  }
+});
+
+test('lights toggle independently and the canvas cursor indicates interactive plants', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem('app-theme', 'dark');
+    localStorage.setItem(
+      'garden',
+      JSON.stringify({
+        plants: [{ species: 'monstera', stage: 4, seed: 123 }],
+      }),
+    );
+  });
+  await page.goto('/garden');
+  const canvas = page.locator('.garden-canvas');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4);
+  await expect(canvas).toHaveCSS('cursor', 'default');
+  await page.mouse.move(box.x + box.width * 0.714, box.y + box.height * 0.272);
+  await expect(canvas).toHaveCSS('cursor', 'pointer');
+  const ceiling = page.getByRole('button', { name: 'Ceiling light 1' });
+  const desk = page.getByRole('button', { name: 'Desk lamp' });
+  await expect(desk).toHaveCSS('cursor', 'pointer');
+  await ceiling.click();
+  await expect(ceiling).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.garden-ceiling-wash')).toHaveCount(2);
+  await expect(desk).toHaveAttribute('aria-pressed', 'true');
+  await desk.click();
+  await expect(desk).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.garden-desk-bulb')).toHaveCount(0);
+  await ceiling.click();
+  await expect(page.locator('.garden-ceiling-wash')).toHaveCount(3);
+});
+
+test('shelf decorations and the desk lamp move independently and keep their positions', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem('app-theme', 'dark');
+  });
+  await page.goto('/garden');
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const scene = (await page.locator('.garden-canvas').boundingBox())!;
+  const dragDecor = async (name: string, from: [number, number], to: [number, number]) => {
+    const button = (await page.getByRole('button', { name: `Move ${name}` }).boundingBox())!;
+    const grab = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    await page.mouse.move(grab.x + (to[0] - from[0]) * scene.width, grab.y + (to[1] - from[1]) * scene.height, {
+      steps: 12,
+    });
+    await page.mouse.up();
+  };
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).decor);
+  await dragDecor('Ceramic jar', [1182 / 1672, 430 / 941], [0.81, 0.47]);
+  await expect.poll(async () => (await saved())?.jar?.y).toBe(0.456);
+  const originalSwitch = (await page.getByRole('button', { name: 'Desk lamp', exact: true }).boundingBox())!;
+  await dragDecor('Desk lamp', [1498 / 1672, 762 / 941], [0.81, 0.885]);
+  await expect.poll(async () => (await saved())?.lamp?.y).toBeCloseTo(0.885, 2);
+  await page.getByRole('button', { name: 'Done arranging' }).click();
+  const lamp = page.getByRole('button', { name: 'Desk lamp' });
+  const movedSwitch = (await lamp.boundingBox())!;
+  expect(movedSwitch.x).toBeLessThan(originalSwitch.x);
+  expect(movedSwitch.y).toBeGreaterThan(originalSwitch.y);
+  await lamp.click();
+  await expect(lamp).toHaveAttribute('aria-pressed', 'false');
+  await page.reload();
+  expect((await saved()).jar.x).toBeCloseTo(0.81, 2);
+  expect((await saved()).lamp.y).toBeCloseTo(0.885, 2);
 });

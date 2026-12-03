@@ -57,17 +57,12 @@ export function plantAppearance(plant: GardenPlant, today: string): PlantAppeara
   return { stage, growthDays, wilt };
 }
 
-export type WaterResult =
-  | { status: 'empty' | 'no-water' | 'watered-today' | 'grown' }
-  | { status: 'watered'; before: PlantAppearance; next: GardenPlant };
+export type WaterResult = { status: 'empty' } | { status: 'watered'; before: PlantAppearance; next: GardenPlant };
 
-export function waterPlant(plant: GardenPlant | null | undefined, drops: number, today: string): WaterResult {
+export function waterPlant(plant: GardenPlant | null | undefined, today: string): WaterResult {
   if (!plant) return { status: 'empty' };
-  if (plant.stage >= MAX_STAGE) return { status: 'grown' };
-  if (plant.care && plant.care.growthDays > 0 && plant.care.wateredOn >= today) return { status: 'watered-today' };
-  if (drops <= 0) return { status: 'no-water' };
-
   const before = plantAppearance(plant, today);
+  if (plant.stage >= MAX_STAGE) return { status: 'watered', before, next: plant };
   if (!isMacoPlant(plant.species)) return { status: 'watered', before, next: { ...plant, stage: plant.stage + 1 } };
 
   const finalDay = finalGrowthDays(plant.species);

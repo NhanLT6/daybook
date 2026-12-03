@@ -39,15 +39,12 @@ interface Layer {
   context: Ctx;
 }
 
-// Night tint colour matrix, shared by every garden (each document needs its own <filter> element with it)
-export const NIGHT_MATRIX = '0.80 0 0 0 0  0 0.78 0 0 0  0 0 0.91 0 0  0 0 0 1 0';
-
 export interface GardenSceneOptions {
   height: number;
   getHeight?: () => number;
   nightFilterId: string;
   getPlants: () => (GardenPlant | null)[];
-  getDrops: () => number;
+  getPreviewIndex?: () => number | undefined;
   onSlotsChanged?: (slots: readonly LayoutSlot[]) => void;
   // Where the pots stand and how the scene is lit
   layout: GardenLayout;
@@ -55,7 +52,8 @@ export interface GardenSceneOptions {
 
 export interface GardenScene {
   resize: () => void;
-  setTheme: (theme: { dark: boolean; primary: string; onPrimary: string }) => void;
+  refreshSlots: () => void;
+  setDark: (dark: boolean) => void;
   slotAt: (x: number, y: number) => number;
   slotAnchor: (index: number) => { x: number; y: number };
   pulse: (index: number) => void;
@@ -90,7 +88,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   const slotByIndex = new Map<number, LayoutSlot>();
   const roomForPot = new Map<number, number>();
   let dark = false;
-  let badge = { primary: '#4A8C6A', onPrimary: '#FFFFFF' };
   let backdrop: HTMLCanvasElement | null = null;
   let foreground: Layer | null = null;
   let frameId = 0;
@@ -143,6 +140,14 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     canvas.width = width * ratio;
     canvas.height = height * ratio;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    refreshSlots();
+    plantBitmaps.clear();
+    foreground = null;
+    buildBackdrop();
+  }
+
+  function refreshSlots() {
+    if (!width) return;
     slots = layout.slots(width, height);
     slotByIndex.clear();
     roomForPot.clear();
@@ -152,16 +157,19 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       const surface = slotSurface(slot);
       let clearance = can && Math.abs(surface - can.y) < 12 ? Math.abs(can.x - slot.x) : Infinity;
       for (const neighbor of slots) {
-        if (neighbor.index === slot.index || Math.abs(slotSurface(neighbor) - surface) > 1) continue;
+        if (
+          neighbor.index === slot.index ||
+          (options.getPreviewIndex &&
+            (!state.plants[neighbor.index] || neighbor.index === options.getPreviewIndex())) ||
+          Math.abs(slotSurface(neighbor) - surface) > 1
+        )
+          continue;
         clearance = Math.min(clearance, Math.abs(neighbor.x - slot.x));
       }
-      roomForPot.set(slot.index, clearance * 0.88);
+      roomForPot.set(slot.index, Math.round(clearance * 0.88));
     }
     options.onSlotsChanged?.(slots);
-    plantBitmaps.clear();
     paintedPlants.clear();
-    foreground = null;
-    buildBackdrop();
   }
 
   // Only plant indices the layout places exist in this scene
@@ -219,7 +227,8 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const { stage, growthDays, wilt } = shownOverride.get(index) ?? plantAppearance(plant, today);
     const roundedWilt = Math.round(wilt * 20) / 20;
     const plantKey = `${plant.species}-${plant.seed}`;
-    const key = `${plantKey}-${stage}-${growthDays}-${roundedWilt}-${dark ? 'night' : dayPart}`;
+    const slot = slotOf(index);
+    const key = `${plantKey}-${stage}-${growthDays}-${roundedWilt}-${dark ? 'night' : dayPart}-${slot.hangRoom}-${plantScaleOf(index)}-${roomForPot.get(index)}`;
     const cached = plantBitmaps.get(index);
     if (cached?.key === key) return cached;
     // Painted at the size it is shown, so a plant scaled up in a large layout stays sharp
@@ -230,7 +239,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const c = bitmap.getContext('2d')!;
     c.scale(ratio, ratio);
     c.translate(100, 130);
-    const slot = slotOf(index);
     const entry: PlantVisual = { key, plantKey, bitmap };
     if (cached?.plantKey === plantKey) {
       entry.bitmap = cached.bitmap;
@@ -366,7 +374,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       c.globalAlpha = shadow.alpha;
       for (const slot of slots) {
         const { index, x } = slot;
-        if (!state.plants[index]) continue;
+        if (!state.plants[index] || index === options.getPreviewIndex?.()) continue;
         const { art, bitmap } = plantVisual(index);
         if (!art) continue;
         const offset = dark && layout.nightShadow ? layout.nightShadow(x, width, height) : cast!;
@@ -397,9 +405,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       }
       const { art, bitmap } = plantVisual(index);
       if (!art) continue;
+      const preview = index === options.getPreviewIndex?.();
+      c.save();
+      if (preview) c.globalAlpha = 0.67;
       paintPotLayer(c, art.back, slot, art);
       if (art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
-      paintCreatures(c, time, index);
+      if (!preview) paintCreatures(c, time, index);
 
       const pulse = pulses.get(index) || 0;
       const grow = 1 + Math.sin(pulse * Math.PI) * 0.12;
@@ -414,13 +425,14 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       };
       paintedPlants.set(index, painted);
       c.save();
-      c.globalAlpha = lift.alpha;
+      c.globalAlpha *= lift.alpha;
       c.translate(painted.x, painted.y);
       c.rotate(painted.angle);
       c.scale(painted.scale * painted.direction, painted.scale);
       c.drawImage(bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
       c.restore();
       if (!art.potBehindPlant) paintPotLayer(c, art.front, slot, art);
+      c.restore();
       if (pulse > 0) pulses.set(index, Math.max(0, pulse - 0.025));
     }
 
@@ -472,7 +484,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     lastDustTime = time;
     paintCreatureLight(time);
     paintWater();
-    paintDropBadge();
   }
 
   // Night: tint only what is already painted, so lamps and windows can stay bright.
@@ -745,26 +756,6 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
   }
 
-  // Drops ready to pour, as a small badge on the watering can's lower right corner
-  function paintDropBadge() {
-    const home = canHome();
-    if (!home || pours.length) return;
-    const x = home.x + 7 * canScale(),
-      y = home.y - 2;
-    const label = String(options.getDrops());
-    ctx.save();
-    ctx.fillStyle = badge.primary;
-    ctx.beginPath();
-    ctx.arc(x, y, 8.5, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = badge.onPrimary;
-    ctx.font = '700 11px Roboto, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, x, y + 0.5);
-    ctx.restore();
-  }
-
   function hitsFoliage(plant: PaintedPlant, x: number, y: number) {
     const { bitmap, angle, scale, direction } = plant;
     const dx = x - plant.x;
@@ -839,7 +830,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       timers.delete(timer);
       shownOverride.delete(index);
       pulses.set(index, 1);
-      if (state.plants[index]?.stage === MAX_STAGE) {
+      if (before.stage < MAX_STAGE && state.plants[index]?.stage === MAX_STAGE) {
         for (let count = 0; count < 16; count++)
           sparkles.push({ x, y: soilY - 30, vx: (Math.random() - 0.5) * 2.4, vy: (Math.random() - 0.8) * 2, life: 1 });
       }
@@ -933,14 +924,14 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
 
   return {
     resize,
-    setTheme(theme) {
+    refreshSlots,
+    setDark(nextDark) {
       // Day and night creatures start over when the theme flips
-      if (theme.dark !== dark) {
+      if (nextDark !== dark) {
         CREATURES.forEach((creature) => creature.reset?.());
         actors = freshActors();
       }
-      dark = theme.dark;
-      badge = { primary: theme.primary, onPrimary: theme.onPrimary };
+      dark = nextDark;
       plantBitmaps.clear();
       if (width) buildBackdrop();
     },

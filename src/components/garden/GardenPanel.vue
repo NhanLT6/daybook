@@ -1,34 +1,64 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 
-import { useGarden } from '@/composables/useGarden';
+import { createSeedling, useGarden } from '@/composables/useGarden';
 
-import type { GardenScene, SpeciesKey } from './gardenScene';
+import type { GardenPlant, GardenScene, SpeciesKey } from './gardenScene';
+import type { DeskPosition } from './layouts/desk';
+import type { DecorKey } from './layouts/deskDecor';
 import type { LayoutSlot } from './layouts/kit';
 
 import { useTheme } from 'vuetify';
 
-import { useNow, useResizeObserver } from '@vueuse/core';
+import { onKeyStroke, useResizeObserver } from '@vueuse/core';
 
-import deskBackground from '@/assets/garden/desk-corner.webp';
+import deskBackground from '@/assets/garden/desk-corner-clear.png';
+import decorSource from '@/assets/garden/desk-corner.webp';
 
-import { createGardenScene, MAX_STAGE, NIGHT_MATRIX, paintPlantPreview, SPECIES } from './gardenScene';
-import { deskLayout } from './layouts/desk';
+import { createGardenScene, MAX_STAGE, paintPlantPreview, SPECIES } from './gardenScene';
+import { DESK_SLOT_COUNT, deskDrop, deskPlacement, deskPosition, deskSlots } from './layouts/desk';
+import { DECOR_KEYS, decorOrigin, decorStyle, DESK_DECOR } from './layouts/deskDecor';
 
 const SCENE_HEIGHT = 630;
+const ceilingLights = ['17%', '50%', '83%'];
 
-const { plants, drops, claimDailyDrop, plant, clear, water } = useGarden();
-
-// The day's free drop: on opening, and at midnight for a page left open overnight
-const now = useNow({ interval: 60_000 });
-watch(() => now.value.toDateString(), claimDailyDrop, { immediate: true });
+const fullscreen = defineModel<boolean>('fullscreen', { required: true });
+const editing = ref(false);
+const { plants, positions, placePots, decor, placeDecor, plant, clear, water } = useGarden();
 const theme = useTheme();
 
 const stage = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
 const scene = shallowRef<GardenScene>();
+const draft = shallowRef<Record<number, DeskPosition> | null>(null);
+const decorDraft = shallowRef<{ key: DecorKey; target: DeskPosition } | null>(null);
+const decorPosition = (key: DecorKey) => decor.value[key] ?? decorOrigin(key);
+const displayedDecor = (key: DecorKey) =>
+  decorDraft.value?.key === key ? decorDraft.value.target : decorPosition(key);
+const decorFootprints = (except?: DecorKey) =>
+  DECOR_KEYS.filter((key) => key !== except).map((key) => {
+    const { halfWidth, halfDepth } = DESK_DECOR[key];
+    return { ...decorPosition(key), halfWidth, halfDepth };
+  });
+const lampOffset = computed(() => {
+  const position = displayedDecor('lamp');
+  const home = decorOrigin('lamp');
+  return { x: `${(position.x - home.x) * 100}%`, y: `${(position.y - home.y) * 100}%` };
+});
 const visibleSlots = shallowRef<readonly LayoutSlot[]>([]);
-const emptySlots = computed(() => visibleSlots.value.filter(({ index }) => !plants.value[index]));
+const visibleIndices = Array.from({ length: DESK_SLOT_COUNT }, (_, index) => index);
+const occupiedIndices = computed(() => visibleIndices.filter((index) => plants.value[index]));
+const freeIndex = computed(() => visibleIndices.find((index) => !plants.value[index]));
+const pending = shallowRef<{ index: number; seedling: GardenPlant; position: DeskPosition | null } | null>(null);
+const preview = computed(() => (pending.value?.position ? pending.value : null));
+const scenePlants = computed(() => {
+  if (!preview.value) return plants.value;
+  const previewPlants = plants.value.slice();
+  previewPlants[preview.value.index] = preview.value.seedling;
+  return previewPlants;
+});
+const plantHovered = ref(false);
+const previewSlot = computed(() => visibleSlots.value.find(({ index }) => index === preview.value?.index));
 const occupiedSlots = computed(() => visibleSlots.value.filter(({ index }) => plants.value[index]));
 // The night tint is an SVG colour matrix; each garden needs its own filter id
 const nightFilterId = `garden-night-${useId()}`;
@@ -42,34 +72,76 @@ const say = (message: string) => {
   statusTimer = setTimeout(() => (status.value = ''), 2600);
 };
 
-// ── Plant picker: a small menu at the pot that was tapped ──
 const pickerOpen = ref(false);
-const pickerSlot = ref(-1);
-const pickerTarget = ref<[number, number]>([0, 0]);
+const replacement = ref<number>();
 const speciesList = Object.entries(SPECIES) as [SpeciesKey, (typeof SPECIES)[SpeciesKey]][];
 
-const openPicker = (index: number) => {
-  if (!scene.value || !canvas.value) return;
-  const anchor = scene.value.slotAnchor(index);
-  const rect = canvas.value.getBoundingClientRect();
-  pickerSlot.value = index;
-  pickerTarget.value = [rect.left + anchor.x, rect.top + anchor.y];
+function openPicker(index?: number) {
+  replacement.value = index;
   pickerOpen.value = true;
-};
+}
 
-const choose = (species: SpeciesKey) => {
-  plant(pickerSlot.value, species);
+function finishPlanting(index: number, seedling: GardenPlant, position?: DeskPosition) {
+  if (!plant(index, seedling, position)) return;
+  scene.value?.pulse(index);
+  say(`${SPECIES[seedling.species].name} planted. Tap the pot to water it.`);
+}
+
+function choose(species: SpeciesKey) {
   pickerOpen.value = false;
-  scene.value?.pulse(pickerSlot.value);
-  say(`${SPECIES[species].name} planted. Tap the pot to water it.`);
-};
+  const seedling = createSeedling(species);
+  if (replacement.value !== undefined) {
+    finishPlanting(replacement.value, seedling);
+  } else if (freeIndex.value !== undefined) {
+    pending.value = { index: freeIndex.value, seedling, position: null };
+  }
+}
+
+const plantFootprints = () => occupiedIndices.value.map((index) => deskPosition(index, positions.value));
+
+function placementAt(point: DeskPosition) {
+  return deskPlacement(point, [...plantFootprints(), ...decorFootprints()]);
+}
+
+function decorPlacement(key: DecorKey, point: DeskPosition) {
+  const origin = decorPosition(key);
+  // The starting pose is always available, including the authored desk and shelf edges.
+  if (Math.hypot(point.x - origin.x, point.y - origin.y) < 0.008) return origin;
+  return deskPlacement(point, [...plantFootprints(), ...decorFootprints(key)], DESK_DECOR[key], key !== 'lamp');
+}
+
+function previewPlacement(point: DeskPosition) {
+  if (!pending.value) return;
+  const position = placementAt(point);
+  const previous = pending.value.position;
+  if (position?.x !== previous?.x || position?.y !== previous?.y) pending.value = { ...pending.value, position };
+}
+
+function confirmPlacement() {
+  const placement = pending.value;
+  if (!placement?.position) return;
+  const position = placementAt(placement.position);
+  if (!position) {
+    pending.value = { ...placement, position: null };
+    return;
+  }
+  pending.value = null;
+  finishPlanting(placement.index, placement.seedling, position);
+}
+
+onKeyStroke('Escape', () => {
+  if (pickerOpen.value) pickerOpen.value = false;
+  else if (pending.value) pending.value = null;
+  else if (editing.value) editing.value = false;
+  else fullscreen.value = false;
+});
 
 // Previews are painted once per picker open, after the canvases mount
 const paintPreview = (el: unknown, species: SpeciesKey) => {
   if (el instanceof HTMLCanvasElement) paintPlantPreview(el, species, 44, false);
 };
 
-// ── Taps: empty pot → pick a plant; growing plant → water; grown plant → double-click to replant ──
+// Taps water plants outside placement and arrangement mode.
 const slotFromEvent = (event: MouseEvent) => {
   if (!scene.value || !canvas.value) return -1;
   const rect = canvas.value.getBoundingClientRect();
@@ -77,52 +149,220 @@ const slotFromEvent = (event: MouseEvent) => {
 };
 
 const onClick = (event: MouseEvent) => {
+  if (pending.value) {
+    const alreadyPreviewed = !!pending.value.position;
+    previewPlacement(pointAt(event.clientX, event.clientY));
+    if (alreadyPreviewed && event instanceof PointerEvent && event.pointerType === 'mouse') confirmPlacement();
+    return;
+  }
+  if (editing.value || event.detail > 1 || !scene.value) return;
   const index = slotFromEvent(event);
-  if (index < 0 || !scene.value) return;
   const target = plants.value[index];
   if (!target) return;
-
   const info = SPECIES[target.species];
-  const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}.`;
-  if (target.stage >= MAX_STAGE) {
-    scene.value.pulse(index);
-    say(`${grownMessage} Double-click to plant something new.`);
-    return;
-  }
+  const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}. Double-click to plant something new.`;
+  if (target.stage >= MAX_STAGE) say(grownMessage);
   if (scene.value.isPouring()) return;
-
   const result = water(index);
-  if (result.status === 'watered-today') {
-    say(`${info.name} has already been watered today.`);
-    return;
-  }
-  if (result.status === 'no-water') {
-    scene.value.pulse(index);
-    say('Out of water. Log something to get another drop.');
-    return;
-  }
   if (result.status !== 'watered') return;
   scene.value.pour(index, result.before);
-  if (result.next.stage === MAX_STAGE) say(grownMessage);
+  if (result.before.stage < MAX_STAGE && result.next.stage === MAX_STAGE) say(grownMessage);
 };
 
 const onDoubleClick = (event: MouseEvent) => {
+  if (editing.value || pending.value || pickerOpen.value) return;
   const index = slotFromEvent(event);
   const target = index >= 0 ? plants.value[index] : null;
   if (!target || target.stage < MAX_STAGE || !scene.value) return;
   // The trowel digs the grown plant out, then the empty pot asks for a new one
   scene.value.dig(index, () => {
     clear(index);
-    openPicker(index);
+    if (!editing.value && !pending.value && !pickerOpen.value) openPicker(index);
   });
 };
 
-// ── Scene lifecycle and theme ──
-const sceneTheme = computed(() => ({
-  dark: theme.current.value.dark,
-  primary: theme.current.value.colors.primary,
-  onPrimary: theme.current.value.dark ? theme.current.value.colors.background : '#FFFFFF',
-}));
+// Drag the pot by its foot, keeping the initial grab offset as the scene scrolls.
+let drag: {
+  id: number;
+  index: number;
+  decor?: DecorKey;
+  offset: DeskPosition;
+  startX: number;
+  startY: number;
+  moved: boolean;
+} | null = null;
+let pointer: DeskPosition | null = null;
+let scrollFrame = 0;
+
+function pointAt(clientX: number, clientY: number): DeskPosition {
+  const rect = stage.value!.getBoundingClientRect();
+  return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
+}
+
+function startDrag(event: PointerEvent) {
+  if (!editing.value || drag || event.button !== 0 || !scene.value || scene.value.isPouring()) return;
+  const target = event.target as HTMLElement;
+  const decoration = target.closest<HTMLElement>('[data-decor]')?.dataset.decor as DecorKey | undefined;
+  const handle = target.closest<HTMLElement>('[data-pot]');
+  if (!decoration && !handle && event.pointerType !== 'mouse') return;
+  const index = decoration ? -1 : handle ? Number(handle.dataset.pot) : slotFromEvent(event);
+  if (!decoration && !plants.value[index]) return;
+  const point = pointAt(event.clientX, event.clientY);
+  const origin = decoration ? decorPosition(decoration) : deskPosition(index, positions.value);
+  drag = {
+    id: event.pointerId,
+    index,
+    decor: decoration,
+    offset: { x: origin.x - point.x, y: origin.y - point.y },
+    startX: event.clientX,
+    startY: event.clientY,
+    moved: false,
+  };
+  stage.value?.setPointerCapture(event.pointerId);
+}
+
+function updateDrag() {
+  if (!drag?.moved || !pointer) return;
+  const point = pointAt(pointer.x, pointer.y);
+  const destination = { x: point.x + drag.offset.x, y: point.y + drag.offset.y };
+  if (drag.decor) {
+    const target = decorPlacement(drag.decor, destination);
+    decorDraft.value = target ? { key: drag.decor, target } : null;
+    return;
+  }
+  const next = deskDrop(destination, drag.index, positions.value, occupiedIndices.value, decorFootprints());
+  const last = draft.value?.[drag.index];
+  const target = next?.[drag.index];
+  if (last?.x !== target?.x || last?.y !== target?.y) draft.value = next;
+}
+
+function panWhileDragging() {
+  const container = stage.value?.parentElement;
+  if (!drag?.moved || !pointer || !container) return;
+  const rect = container.getBoundingClientRect();
+  const offset = pointer.x < rect.left + 36 ? -8 : pointer.x > rect.right - 36 ? 8 : 0;
+  if (offset) {
+    container.scrollLeft += offset;
+    updateDrag();
+  }
+  scrollFrame = requestAnimationFrame(panWhileDragging);
+}
+
+function moveDrag(event: PointerEvent) {
+  if (event.pointerType === 'mouse') {
+    if (pending.value) previewPlacement(pointAt(event.clientX, event.clientY));
+    else if (!drag) plantHovered.value = slotFromEvent(event) >= 0;
+  }
+  if (drag?.id !== event.pointerId) return;
+  pointer = { x: event.clientX, y: event.clientY };
+  if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 5) {
+    drag.moved = true;
+    scrollFrame = requestAnimationFrame(panWhileDragging);
+  }
+  updateDrag();
+}
+
+function cancelDrag() {
+  const id = drag?.id;
+  drag = null;
+  pointer = null;
+  draft.value = null;
+  decorDraft.value = null;
+  cancelAnimationFrame(scrollFrame);
+  if (id !== undefined && stage.value?.hasPointerCapture(id)) stage.value.releasePointerCapture(id);
+}
+
+function endDrag(event: PointerEvent) {
+  if (drag?.id !== event.pointerId) return;
+  moveDrag(event);
+  if (draft.value) placePots(draft.value);
+  if (decorDraft.value) placeDecor(decorDraft.value.key, decorDraft.value.target);
+  cancelDrag();
+}
+
+const directions: Record<string, DeskPosition> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
+function placeWithKeyboard(event: KeyboardEvent) {
+  if (!pending.value) return;
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    confirmPlacement();
+    return;
+  }
+  const direction = directions[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  const origin = pending.value.position;
+  if (!origin) {
+    for (const index of visibleIndices) {
+      previewPlacement(deskPosition(index, positions.value));
+      if (pending.value?.position) break;
+    }
+    return;
+  }
+  for (let step = 1; step <= 32; step++) {
+    const point = { x: origin.x + step * 0.012 * direction.x, y: origin.y + step * 0.022 * direction.y };
+    const position = placementAt(point);
+    if (!position || (position.x === origin.x && position.y === origin.y)) continue;
+    pending.value = { ...pending.value, position };
+    break;
+  }
+}
+
+function moveWithKeyboard(event: KeyboardEvent, index: number) {
+  const direction = directions[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  if (drag || scene.value?.isPouring()) return;
+  const origin = deskPosition(index, positions.value);
+  for (let step = 1; step <= 24; step++) {
+    const point = { x: origin.x + step * 0.012 * direction.x, y: origin.y + step * 0.022 * direction.y };
+    const next = deskDrop(point, index, positions.value, occupiedIndices.value, decorFootprints());
+    if (!next || (next[index].x === origin.x && next[index].y === origin.y)) continue;
+    placePots(next);
+    break;
+  }
+}
+
+function moveDecorWithKeyboard(event: KeyboardEvent, key: DecorKey) {
+  const direction = directions[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  if (drag) return;
+  const origin = decorPosition(key);
+  for (let step = 1; step <= 32; step++) {
+    const point = { x: origin.x + step * 0.012 * direction.x, y: origin.y + step * 0.022 * direction.y };
+    const position = decorPlacement(key, point);
+    if (!position || (position.x === origin.x && position.y === origin.y)) continue;
+    placeDecor(key, position);
+    break;
+  }
+}
+
+watch(editing, (active) => {
+  cancelDrag();
+  if (active) say('Drag plants or decorations to move them. Drop a pot on another pot to swap.');
+});
+
+const dark = computed(() => theme.current.value.dark);
+const lightOverrides = ref<Record<string, boolean>>({});
+const isLit = (id: string) => lightOverrides.value[id] ?? dark.value;
+const toggleLight = (id: string) => {
+  lightOverrides.value[id] = !isLit(id);
+};
+const litCeiling = computed(() => ceilingLights.filter(isLit));
+const deskLit = computed(() => isLit('desk'));
+const ceilingLevel = computed(() => litCeiling.value.length / ceilingLights.length);
+const nightBrightness = computed(() => 0.32 + 0.11 * ceilingLevel.value + (deskLit.value ? 0.04 : 0));
+const nightTint = computed(() => {
+  const exposure = 0.72 + (0.28 * nightBrightness.value) / 0.47;
+  return `${0.67 * exposure} 0 0 0 0  0 ${0.64 * exposure} 0 0 0  0 0 ${0.6 * exposure} 0 0  0 0 0 1 0`;
+});
 
 onMounted(() => {
   if (!canvas.value) return;
@@ -130,35 +370,58 @@ onMounted(() => {
     height: SCENE_HEIGHT,
     getHeight: () => stage.value?.clientHeight || SCENE_HEIGHT,
     nightFilterId,
-    getPlants: () => plants.value,
-    getDrops: () => drops.value,
+    getPlants: () => scenePlants.value,
+    getPreviewIndex: () => preview.value?.index,
     onSlotsChanged: (slots) => (visibleSlots.value = slots),
-    layout: deskLayout,
+    layout: {
+      slots: (width, height) => {
+        const placement = preview.value;
+        const layout = placement?.position
+          ? { ...positions.value, [placement.index]: placement.position }
+          : (draft.value ?? positions.value);
+        return deskSlots(width, height, layout);
+      },
+    },
   });
-  scene.value.setTheme(sceneTheme.value);
+  scene.value.setDark(dark.value);
 });
 
-watch(sceneTheme, (value) => scene.value?.setTheme(value));
+watch(dark, (value) => scene.value?.setDark(value));
+watch([draft, positions, preview, occupiedIndices], () => scene.value?.refreshSlots());
 useResizeObserver(stage, () => scene.value?.resize());
 
 onBeforeUnmount(() => {
+  cancelDrag();
   scene.value?.destroy();
   clearTimeout(statusTimer);
 });
-
-const ariaLabel = computed(
-  () => `Garden. ${drops.value} ${drops.value === 1 ? 'drop' : 'drops'} of water ready. Tap a plant to water it.`,
-);
 </script>
 
 <template>
   <div
     class="garden"
-    :class="{ 'garden--dark': sceneTheme.dark }"
-    :style="{ '--desk-image': `url(${deskBackground})` }"
+    :class="{ 'garden--dark': dark, 'garden--editing': editing, 'garden--placing': pending }"
+    :style="{
+      '--desk-image': `url(${deskBackground})`,
+      '--decor-image': `url(${decorSource})`,
+      '--lamp-x': lampOffset.x,
+      '--lamp-y': lampOffset.y,
+      '--night-brightness': nightBrightness,
+      '--ceiling-level': ceilingLevel,
+      '--desk-level': deskLit ? 1 : 0,
+    }"
   >
-    <div ref="stage" class="garden-stage">
+    <div
+      ref="stage"
+      class="garden-stage"
+      @pointerdown="startDrag"
+      @pointermove="moveDrag"
+      @pointerup="endDrag"
+      @pointercancel="cancelDrag"
+      @lostpointercapture.self="cancelDrag"
+    >
       <img :src="deskBackground" alt="" class="garden-backdrop" width="1672" height="941" />
+      <div v-if="dark" class="garden-night-window" aria-hidden="true" />
       <span
         v-for="slot in occupiedSlots"
         :key="slot.index"
@@ -175,55 +438,164 @@ const ariaLabel = computed(
       <!-- Night tint for plants and shelf, used by the scene through ctx.filter -->
       <svg width="0" height="0" class="position-absolute" aria-hidden="true">
         <filter :id="nightFilterId" color-interpolation-filters="sRGB">
-          <feColorMatrix type="matrix" :values="NIGHT_MATRIX" />
+          <feColorMatrix type="matrix" :values="nightTint" />
         </filter>
       </svg>
 
       <canvas
         ref="canvas"
         class="garden-canvas"
-        role="img"
-        :aria-label="ariaLabel"
+        :class="{ 'garden-canvas--interactive': pending ? preview : plantHovered }"
+        @pointerleave="plantHovered = false"
+        :role="pending ? 'region' : 'img'"
+        :tabindex="pending ? 0 : undefined"
+        :aria-label="
+          pending
+            ? 'Plant placement. Use the arrow keys to preview and Enter to place.'
+            : 'Garden. Tap a plant to water it.'
+        "
+        @keydown="placeWithKeyboard"
         @click="onClick"
         @dblclick="onDoubleClick"
       />
 
-      <!-- Add plant buttons -->
+      <div v-for="key in DECOR_KEYS" :key="key" class="garden-decoration" :style="decorStyle(key, displayedDecor(key))">
+        <span class="garden-decoration-art" aria-hidden="true" />
+        <button
+          v-if="editing"
+          class="garden-decoration-handle"
+          type="button"
+          :data-decor="key"
+          :aria-label="`Move ${DESK_DECOR[key].label}`"
+          :title="`Move ${DESK_DECOR[key].label}`"
+          @keydown="moveDecorWithKeyboard($event, key)"
+        />
+      </div>
+
+      <div v-if="dark || deskLit" class="garden-lights" aria-hidden="true">
+        <span v-if="deskLit" class="garden-desk-bulb" />
+      </div>
+      <div v-if="litCeiling.length" class="garden-ceiling-spill" aria-hidden="true">
+        <span v-for="left in litCeiling" :key="left" class="garden-ceiling-wash" :style="{ left }" />
+      </div>
       <button
-        v-for="slot in emptySlots"
-        :key="slot.index"
         type="button"
-        class="garden-empty-slot"
-        :style="{ left: slot.x + 'px', top: slot.soilY + 'px' }"
-        :aria-label="`Add plant to slot ${slot.index + 1}`"
-        @click="openPicker(slot.index)"
+        class="garden-desk-switch"
+        aria-label="Desk lamp"
+        :title="deskLit ? 'Turn off desk lamp' : 'Turn on desk lamp'"
+        :aria-pressed="deskLit"
+        :disabled="editing || !!pending"
+        @click="toggleLight('desk')"
       />
+      <div class="garden-ceiling">
+        <button
+          v-for="(left, index) in ceilingLights"
+          :key="left"
+          type="button"
+          class="garden-downlight"
+          :class="{ 'garden-downlight--lit': isLit(left) }"
+          :style="{ left }"
+          :aria-label="`Ceiling light ${index + 1}`"
+          :title="isLit(left) ? 'Turn off ceiling light' : 'Turn on ceiling light'"
+          :aria-pressed="isLit(left)"
+          :disabled="editing || !!pending"
+          @click="toggleLight(left)"
+        />
+      </div>
+
+      <span
+        v-if="previewSlot"
+        class="garden-placement-marker"
+        :style="{
+          left: previewSlot.x + 'px',
+          top: previewSlot.soilY + previewSlot.pot.height * previewSlot.scale + 'px',
+        }"
+        aria-hidden="true"
+      />
+
+      <template v-if="editing">
+        <button
+          v-for="slot in occupiedSlots"
+          :key="slot.index"
+          type="button"
+          class="garden-move-pot"
+          :data-pot="slot.index"
+          :style="{ left: slot.x + 'px', top: slot.soilY + slot.pot.height * slot.scale * 0.52 + 'px' }"
+          :aria-label="`Move ${SPECIES[plants[slot.index]!.species].name}`"
+          title="Drag or use the arrow keys to move"
+          @keydown="moveWithKeyboard($event, slot.index)"
+        />
+      </template>
 
       <!-- Latest message, over the wall -->
       <Transition name="fade">
         <div v-if="status" class="garden-status text-caption">{{ status }}</div>
       </Transition>
-
-      <!-- Plant picker, opened at the tapped pot -->
-      <VMenu v-model="pickerOpen" :target="pickerTarget" location="top center" offset="8">
-        <VCard class="glass-acrylic pa-2" width="288">
-          <div class="text-caption text-medium-emphasis px-1 pb-1">Pick a plant</div>
-          <div class="picker-grid">
-            <button
-              v-for="[key, info] in speciesList"
-              :key="key"
-              type="button"
-              class="picker-item text-caption"
-              @click="choose(key)"
-            >
-              <canvas :ref="(el) => paintPreview(el, key)" class="picker-preview" />
-              <span>{{ info.name }}</span>
-            </button>
-          </div>
-        </VCard>
-      </VMenu>
     </div>
   </div>
+  <div class="garden-controls">
+    <template v-if="pending">
+      <VBtn variant="flat" color="primary" :disabled="!preview" @click="confirmPlacement">Place plant</VBtn>
+      <VBtn
+        class="garden-control glass-acrylic"
+        variant="flat"
+        icon="mdi-close"
+        aria-label="Cancel placement"
+        title="Cancel placement"
+        @click="pending = null"
+      />
+    </template>
+    <template v-else>
+      <VBtn
+        class="garden-control glass-acrylic"
+        variant="flat"
+        icon="mdi-plus"
+        aria-label="Add plant"
+        title="Add plant"
+        :disabled="editing || freeIndex === undefined"
+        @click="openPicker()"
+      />
+      <VBtn
+        class="garden-control glass-acrylic"
+        variant="flat"
+        :icon="editing ? 'mdi-check' : 'mdi-pencil-outline'"
+        :aria-label="editing ? 'Done arranging' : 'Arrange plants'"
+        :title="editing ? 'Done arranging' : 'Arrange plants'"
+        :aria-pressed="editing"
+        @click="editing = !editing"
+      />
+    </template>
+    <VBtn
+      class="garden-control glass-acrylic"
+      variant="flat"
+      :icon="fullscreen ? 'mdi-arrow-collapse' : 'mdi-arrow-expand'"
+      :aria-label="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+      :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+      :aria-pressed="fullscreen"
+      @click="fullscreen = !fullscreen"
+    />
+  </div>
+  <div v-if="pending" class="garden-placement-hint text-caption" role="status">
+    Choose a free spot on a shelf or the desk.
+  </div>
+
+  <VDialog v-model="pickerOpen" max-width="420" @after-leave="pending && canvas?.focus()">
+    <VCard class="glass-acrylic pa-2" @keydown.esc.stop="pickerOpen = false">
+      <VCardTitle>Pick a plant</VCardTitle>
+      <div class="picker-grid">
+        <button
+          v-for="[key, info] in speciesList"
+          :key="key"
+          type="button"
+          class="picker-item text-caption"
+          @click="choose(key)"
+        >
+          <canvas :ref="(el) => paintPreview(el, key)" class="picker-preview" />
+          <span>{{ info.name }}</span>
+        </button>
+      </div>
+    </VCard>
+  </VDialog>
 </template>
 
 <style scoped>
@@ -234,6 +606,7 @@ const ariaLabel = computed(
   min-height: 0;
   border-radius: 12px;
   container-type: size;
+  isolation: isolate;
   overflow: auto;
   background: rgb(var(--v-theme-surface));
 }
@@ -254,6 +627,8 @@ const ariaLabel = computed(
 }
 
 .garden-stage {
+  --ceiling-top: min(0px, calc(50% - 50cqh));
+  --ceiling-depth: clamp(15px, 5cqh, 42px);
   position: relative;
   flex: none;
   width: max(780px, min(100cqw, 177.7778cqh));
@@ -271,7 +646,184 @@ const ariaLabel = computed(
 
 .garden--dark::before,
 .garden--dark .garden-backdrop {
-  filter: brightness(0.68) saturate(0.8);
+  filter: brightness(var(--night-brightness)) saturate(0.8) sepia(0.1);
+}
+
+.garden--dark {
+  background: #28292e;
+}
+
+.garden-night-window {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.garden-night-window::before,
+.garden-night-window::after {
+  content: '';
+  position: absolute;
+  top: 7.4%;
+  bottom: 46.6%;
+  background: linear-gradient(#101a38d4, #142644a6);
+}
+
+.garden-night-window::before {
+  left: 7.4%;
+  right: 75.6%;
+}
+
+.garden-night-window::after {
+  left: 25.8%;
+  right: 56.8%;
+}
+
+.garden-decoration {
+  position: absolute;
+  pointer-events: none;
+}
+
+.garden-decoration::before {
+  content: '';
+  position: absolute;
+  left: var(--decor-foot-x);
+  top: var(--decor-foot-y);
+  width: var(--decor-shadow-width);
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #30281e46, transparent 70%);
+}
+
+.garden-decoration-art {
+  position: absolute;
+  inset: 0;
+  background-image: var(--decor-image);
+  background-size: var(--decor-size);
+  background-position: var(--decor-offset);
+  background-repeat: no-repeat;
+  clip-path: var(--decor-clip);
+}
+
+.garden--dark .garden-decoration-art {
+  filter: brightness(var(--night-brightness)) saturate(0.8) sepia(0.1);
+}
+
+.garden-decoration-handle {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.garden-decoration-handle:hover,
+.garden-decoration-handle:focus-visible {
+  border-radius: 6px;
+  outline: 1px dashed rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.garden-lights {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+.garden:not(.garden--dark) .garden-lights::before,
+.garden:not(.garden--dark) .garden-ceiling-spill {
+  opacity: 0.5;
+}
+
+.garden-lights::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent);
+  background:
+    radial-gradient(ellipse 69% 59% at 55% 61%, rgb(182 156 134 / calc(var(--ceiling-level) * 0.3)), transparent),
+    radial-gradient(ellipse 49% 17% at 48% 83%, rgb(196 156 118 / calc(var(--ceiling-level) * 0.33)), transparent),
+    radial-gradient(
+      ellipse 19% 12% at calc(76% + var(--lamp-x)) calc(80% + var(--lamp-y)),
+      rgb(255 199 131 / calc(var(--desk-level) * 0.34)),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 9% 12% at calc(81% + var(--lamp-x)) calc(69% + var(--lamp-y)),
+      rgb(228 173 105 / calc(var(--desk-level) * 0.22)),
+      transparent
+    );
+}
+
+.garden-ceiling-spill {
+  position: absolute;
+  inset: var(--ceiling-top) 0 0;
+  overflow: hidden;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.garden-ceiling-wash {
+  position: absolute;
+  top: var(--ceiling-depth);
+  width: 34%;
+  height: 70%;
+  transform: translateX(-50%);
+  mask-image: linear-gradient(transparent, #000 17%);
+  background: radial-gradient(ellipse 49% 80% at 50% 18%, #ffce9342, #f3c58a23 35%, transparent 85%);
+}
+
+.garden-desk-bulb {
+  position: absolute;
+  left: calc(81.9% + var(--lamp-x));
+  top: calc(59.15% + var(--lamp-y));
+  width: 5.65%;
+  height: 3.05%;
+  transform: rotate(25deg);
+  border-radius: 50%;
+  background: #f0d5a7;
+  box-shadow: 0 0 11px 4px #ffc8735e;
+}
+
+.garden-ceiling {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--ceiling-top);
+  /* Keep the ceiling shallow and clear of the window frame in short viewports. */
+  height: min(var(--ceiling-depth), max(15px, calc(50cqh - 46.5%)));
+  background: linear-gradient(#e2dfde, #e7e3e1);
+  border-bottom: 1px solid #cfc7c37d;
+  box-shadow: 0 4px 9px #5146391c;
+  pointer-events: none;
+}
+
+.garden-downlight {
+  position: absolute;
+  top: 50%;
+  width: 2.75%;
+  aspect-ratio: 7;
+  transform: translate(-50%, -50%);
+  border: 1px solid #aaa19c;
+  border-radius: 50%;
+  background: linear-gradient(#aaa19c, #c9c2be);
+  box-shadow: inset 0 1px 2px #40383165;
+}
+
+.garden--dark .garden-ceiling {
+  background: radial-gradient(ellipse 62% 85% at 50% 100%, #a0927a45, transparent), linear-gradient(#4b4643, #645c54);
+  border-bottom-color: #423b34;
+  box-shadow: 0 4px 10px #27242135;
+}
+
+.garden-downlight--lit {
+  border-color: #958376;
+  background: linear-gradient(#ecd1a4, #f4e3c2);
+  box-shadow:
+    0 0 3px #ffdc9d9e,
+    0 1px 9px #ffd19165,
+    0 2px 18px #ffc17a38;
 }
 
 .garden-pot-shadow {
@@ -281,44 +833,123 @@ const ariaLabel = computed(
   pointer-events: none;
 }
 
+.garden-desk-switch {
+  position: absolute;
+  left: calc(81.9% + var(--lamp-x));
+  top: calc(57.6% + var(--lamp-y));
+  width: 6.4%;
+  height: max(32px, 5.5%);
+  border-radius: 45%;
+}
+
+.garden-downlight::before {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+
+.garden-desk-switch:not(:disabled),
+.garden-downlight:not(:disabled) {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.garden-desk-switch:disabled,
+.garden-downlight:disabled {
+  pointer-events: none;
+}
+
+.garden-desk-switch:focus-visible,
+.garden-downlight:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 3px;
+}
+
 .garden-canvas {
   position: absolute;
   inset: 0;
   display: block;
-  cursor: pointer;
+  cursor: default;
   touch-action: pan-x pan-y;
 }
 
-.garden-empty-slot {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  color: rgb(var(--v-theme-on-surface));
-  background: rgba(var(--v-theme-surface), 0.38);
+.garden-canvas--interactive {
   cursor: pointer;
 }
 
-.garden-empty-slot:hover,
-.garden-empty-slot:focus-visible {
-  background: rgba(var(--v-theme-surface), 0.7);
+.garden-placement-marker {
+  position: absolute;
+  width: 46px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px dashed rgb(var(--v-theme-primary));
+  border-radius: 50%;
+  pointer-events: none;
 }
 
-.garden-empty-slot::before,
-.garden-empty-slot::after {
-  content: '';
-  grid-area: 1 / 1;
-  width: 16px;
-  height: 2px;
-  border-radius: 1px;
-  background: currentColor;
+.garden-move-pot {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid #ffecb8;
+  box-shadow: 0 0 0 1px #2c281e75;
+  cursor: pointer;
+  touch-action: none;
 }
 
-.garden-empty-slot::after {
-  transform: rotate(90deg);
+.garden-move-pot:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 3px;
+}
+
+.garden-controls {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.garden-control {
+  --glass-opacity-light: 0.19;
+  --glass-opacity-dark: 0.21;
+  --glass-blur: 9px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.garden-controls .garden-control.glass-acrylic {
+  border-color: rgba(var(--v-theme-on-surface), 0.19) !important;
+  box-shadow:
+    inset 0 1px 0 #ffffff24,
+    0 2px 8px #15151518;
+}
+
+.garden-control :deep(.v-icon) {
+  font-size: 18px;
+}
+
+@media (pointer: coarse) {
+  .garden-control {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.garden-placement-hint {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-surface), 0.9);
+  color: rgb(var(--v-theme-on-surface));
+  pointer-events: none;
 }
 
 .garden-status {

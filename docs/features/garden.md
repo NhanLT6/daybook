@@ -4,7 +4,7 @@ Canvas 2D mini game on the dedicated `/garden` page, available on desktop and mo
 Garden is opt-in (`showGarden` defaults to `false`, stored under the `gardenEnabled` key: the old `showGarden` key
 held an auto-written `true` from when the default was on); Settings enables the page link in navigation.
 A direct visit while disabled shows a link to Settings and does not mount the scene.
-The garden card fills the available viewport with an 8px inset, without a title, stats or footer. An icon button floats in its upper-right corner. Fullscreen hides app navigation and chat without using the browser Fullscreen API.
+The garden card fills the available viewport with an 8px inset, without a title, stats or footer. Edit and fullscreen buttons sit in its upper-right corner. Fullscreen hides app navigation and chat without using the browser Fullscreen API.
 Exit fullscreen or Escape restores the UI; leaving the page resets this transient mode. Everything it paints lives in its own folder under
 `src/components/garden/`, one file per thing, listed in that folder's `index.ts`:
 
@@ -19,20 +19,24 @@ Exit fullscreen or Escape restores the UI; leaving the page resets this transien
 
 `gardenScene.ts` is the engine: frame loop, plant bitmaps, landing spots, water, digging, night tint. It gets slot positions and scenery hooks from its layout.
 
-A new plant starts as a seedling. Empty slots show a translucent add button instead of an illustrated pot.
+A new plant starts as a seedling. Use Add plant to pick a species, then preview the seedling on a shelf or a free part of the desk. Move the pointer or tap the scene to preview. Click the spot or select Place plant to confirm.
 
 ## Maco plants and pots
 
 - Daybook pairs every species with an illustrated Maco pot. The picker and desk scene keep the original orientation of the Maco artwork.
 - The browser loads Maco's SVG engine when it needs to draw. The scene aligns the pot's illustrated foot to the shelf and uses the soil opening to position the plant and the watering animation.
-- The six matching Daybook species keep their saved keys and progress. Maco plants take one drop per day and reach full foliage after 21 watering days. Flowers and other species-specific growth can follow. A growing plant gets one missed day before wilting and recovers when watered. Daybook-only foliage keeps its original stages.
+- The six matching Daybook species keep their saved keys and progress. Maco plants reach full foliage after 21 waterings. Flowers and other species-specific growth can follow. A growing plant gets one missed day before wilting and recovers when watered. Daybook-only foliage keeps its original stages.
 
 ## Desk layout
 
 - `desk.ts` places four plant slots on the shelves and five on the desk. The window, desk, shelves and equipment are
   in a static WebP behind the canvas. Narrow screens can scroll across the scene.
-- The water counter sits beside the fullscreen button. Tap a growing plant or its pot to water it. Double-click
-  a grown plant to dig it out and open the replacement picker.
+- Tap a plant or pot to water it whenever you like. Double-click a grown plant to dig it out and open the replacement picker.
+- Use Arrange plants to drag a pot along a shelf or onto a free part of the desk. The pot base snaps to the plank, and
+  dropping onto another pot swaps their positions. Positions are saved with the garden. The arrow
+  keys also move a focused pot.
+- Arrange plants also allows moving decorative objects and books between shelves and the desk. The desk lamp stays on the desk, and its pool of light follows it. Decoration positions are saved with the garden.
+- Dark mode lights three recessed ceiling spots and the desk lamp, with warm light bounced off the walls and desk and a cool night view through the window. Click a ceiling light or the desk lamp to toggle it.
 - Settings enables or disables the Garden page. Old layout preferences are ignored. The nine desk slots use plant
   indices 0–8. Saved plants in the former hanging slots 9–10 stay in storage.
 
