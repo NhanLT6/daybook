@@ -367,6 +367,10 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     frameId = requestAnimationFrame(frame);
     if (!width || !height) return;
     const time = now / 1000;
+    // Set every frame, not once on resize: a 2D canvas whose GPU context is lost comes back blank with a reset
+    // transform, which drew the whole scene shrunk toward the top left (by 1 / devicePixelRatio)
+    const ratio = pixelRatio();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (backdrop) ctx.drawImage(backdrop, 0, 0, width, height);
     // Only night needs a separate layer, to tint what it holds in one filtered copy. By day paint straight on.
@@ -1069,6 +1073,9 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   }
 
   resize();
+  // After a lost context comes back, every canvas the scene cached (plant bitmaps, layers) may be blank: paint
+  // them all again, as after a resize
+  canvas.addEventListener('contextrestored', resize);
   frameId = requestAnimationFrame(frame);
 
   return {
@@ -1098,6 +1105,7 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     dig,
     destroy() {
       cancelAnimationFrame(frameId);
+      canvas.removeEventListener('contextrestored', resize);
       timers.forEach(clearTimeout);
       plantBitmaps.clear();
       paintedPlants.clear();
