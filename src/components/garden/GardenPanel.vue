@@ -12,7 +12,7 @@ import { useTheme } from 'vuetify';
 
 import { onKeyStroke, useResizeObserver } from '@vueuse/core';
 
-import deskBackground from '@/assets/garden/desk-corner-clear.png';
+import deskBackground from '@/assets/garden/desk-corner-clear.webp';
 import decorSource from '@/assets/garden/desk-corner.webp';
 
 import { createGardenScene, MAX_STAGE, paintPlantPreview, SPECIES } from './gardenScene';
@@ -170,7 +170,8 @@ const onClick = (event: MouseEvent) => {
   if (pending.value) {
     const alreadyPreviewed = !!pending.value.position;
     previewPlacement(pointAt(event.clientX, event.clientY));
-    if (alreadyPreviewed && event instanceof PointerEvent && event.pointerType === 'mouse') confirmPlacement();
+    // Some browsers send clicks as plain MouseEvents without a pointerType: treat those as a mouse
+    if (alreadyPreviewed && (event as Partial<PointerEvent>).pointerType !== 'touch') confirmPlacement();
     return;
   }
   if (editing.value || event.detail > 1 || !scene.value) return;
@@ -179,7 +180,11 @@ const onClick = (event: MouseEvent) => {
   if (!target) return;
   const info = SPECIES[target.species];
   const grownMessage = `${info.name} ${info.done ?? 'is fully grown'}. Double-click to plant something new.`;
-  if (target.stage >= MAX_STAGE) say(grownMessage);
+  // A grown plant has nothing left to grow, and a pour here would overlap the dig of a double-click
+  if (target.stage >= MAX_STAGE) {
+    say(grownMessage);
+    return;
+  }
   if (scene.value.isPouring()) return;
   const result = water(index);
   if (result.status !== 'watered') return;

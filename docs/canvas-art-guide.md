@@ -193,6 +193,14 @@ function silhouette(source: HTMLCanvasElement) {
 
 - **Cache what doesn't move.** Backdrop once per size/theme/time of day; each plant, trunk and branch as its own
   bitmap. Per frame you only `drawImage` cached pieces with a small rotation.
+- **Blit only the painted part.** A cached piece usually sits in a roomy box (a garden plant: 200×400 units, most
+  of it empty room for growth and vines). Copying those transparent pixels still costs fill rate, every frame:
+  with nine plants at device-pixel size it was ~3/4 of the garden's frame time on a CPU-rendered canvas. Find the
+  painted bounds once per bitmap (alpha scan, plus 1px margin so smoothing at the edge is unchanged) and use the
+  9-argument `drawImage` with that source rect. `gardenScene.ts` `boundsOf` / `drawTrimmed`, also used for pots.
+- **One full-canvas pass per effect, at most.** Every extra full-size layer copy, clear or filter is paid per
+  frame. Paint straight onto the visible canvas unless an effect needs a separate layer (the garden only uses
+  one at night, and tints it with a single filtered `drawImage` onto the screen).
 - **Wind**: rotate each branch bitmap around its joint by a few degrees (`~1.7°` max) using a sum of two sines at
   different speeds, more toward the tips. Trunks don't sway.
 - Fireflies, moths, bees: one file per creature with a shared contract (`creatures/kit.ts`); cap how many are on

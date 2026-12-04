@@ -194,9 +194,10 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     c.save();
     c.translate(slot.x, soilYOf(slot, art));
     c.scale(scale, scale);
-    c.drawImage(image, -art.soil.cx, -art.soil.cy, 160, 200);
+    drawTrimmed(c, image, -art.soil.cx, -art.soil.cy, 160, 200);
     c.restore();
   }
+
   // Daybook foliage follows the room light. Maco artwork keeps its illustrated orientation.
   const roomDirection = layout.lightFromRight ? -1 : 1;
   const plantDirection = (art?: GardenArt) => (art?.plant ? 1 : roomDirection);
@@ -368,9 +369,13 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const time = now / 1000;
     ctx.clearRect(0, 0, width, height);
     if (backdrop) ctx.drawImage(backdrop, 0, 0, width, height);
-    if (!foreground || foreground.canvas.width !== canvas.width) foreground = layer();
-    const c = foreground.context;
-    c.clearRect(0, 0, width, height);
+    // Only night needs a separate layer, to tint what it holds in one filtered copy. By day paint straight on.
+    let c = ctx;
+    if (dark) {
+      if (!foreground || foreground.canvas.width !== canvas.width) foreground = layer();
+      c = foreground.context;
+      c.clearRect(0, 0, width, height);
+    }
     layout.paintBehind?.(c, width, height, time, dark ? 0.35 : (light()?.sun?.strength ?? 0));
 
     // Plant shadows on the wall first, behind every pot and plant; they sway with their plant
@@ -446,8 +451,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     paintShovel(c, now);
     updateCreatures(time);
     paintCreatures(c, time);
-    if (dark) nightTint(c);
-    ctx.drawImage(foreground.canvas, 0, 0, width, height);
+    if (c !== ctx) {
+      ctx.save();
+      ctx.filter = `url(#${options.nightFilterId})`;
+      ctx.drawImage(c.canvas, 0, 0, width, height);
+      ctx.restore();
+    }
     const sun = !dark && light()?.sun;
     if (sun && layout.paintShade) layout.paintShade(ctx, width, height, time, sun.strength);
     // Light and shade over room and plants alike, then the part of the day's colour
@@ -761,13 +770,81 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     }
   }
 
+  // The painted part of a finished picture (plant bitmap or pot artwork), plus a pixel of margin for smoothing.
+  // A plant's 200×400 box and a pot's 160×200 box are mostly empty, and blitting those empty pixels every frame
+  // was most of the frame's cost.
+  type Bounds = { x: number; y: number; width: number; height: number };
+  const paintedBounds = new WeakMap<HTMLCanvasElement | HTMLImageElement, Bounds>();
+  function boundsOf(image: HTMLCanvasElement | HTMLImageElement): Bounds {
+    const cached = paintedBounds.get(image);
+    if (cached) return cached;
+
+    let source = image as HTMLCanvasElement;
+    if (image instanceof HTMLImageElement) {
+      source = document.createElement('canvas');
+      source.width = image.naturalWidth;
+      source.height = image.naturalHeight;
+      source.getContext('2d')!.drawImage(image, 0, 0);
+    }
+    const { width: w, height: h } = source;
+    const data = source.getContext('2d')!.getImageData(0, 0, w, h).data;
+    let left = w,
+      right = -1,
+      top = h,
+      bottom = -1;
+    for (let row = 0; row < h; row++) {
+      const offset = row * w * 4 + 3;
+      for (let column = 0; column < w; column++) {
+        if (!data[offset + column * 4]) continue;
+        left = Math.min(left, column);
+        right = Math.max(right, column);
+        top = Math.min(top, row);
+        bottom = row;
+      }
+    }
+    const x = Math.max(0, left - 1),
+      y = Math.max(0, top - 1);
+    const bounds =
+      right < 0
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : { x, y, width: Math.min(w, right + 2) - x, height: Math.min(h, bottom + 2) - y };
+    paintedBounds.set(image, bounds);
+    return bounds;
+  }
+
+  // Same picture as drawImage(image, x, y, width, height), but only its painted part is copied
+  function drawTrimmed(
+    c: Ctx,
+    image: HTMLCanvasElement | HTMLImageElement,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ) {
+    const box = boundsOf(image);
+    if (!box.width) return;
+    const sx = width / (image instanceof HTMLImageElement ? image.naturalWidth : image.width),
+      sy = height / (image instanceof HTMLImageElement ? image.naturalHeight : image.height);
+    c.drawImage(
+      image,
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      x + box.x * sx,
+      y + box.y * sy,
+      box.width * sx,
+      box.height * sy,
+    );
+  }
+
   function paintFoliage(c: Ctx, painted: PaintedPlant, alpha = 1) {
     c.save();
     c.globalAlpha *= alpha;
     c.translate(painted.x, painted.y);
     c.rotate(painted.angle);
     c.scale(painted.scale * painted.direction, painted.scale);
-    c.drawImage(painted.bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
+    drawTrimmed(c, painted.bitmap, -100, -130, 200, PLANT_BITMAP_HEIGHT);
     c.restore();
   }
 
