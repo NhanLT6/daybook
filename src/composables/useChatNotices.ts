@@ -16,12 +16,13 @@ export function noticeColor(kind: NotificationKind): string {
       return 'success';
     case 'info':
       return 'info';
-    case 'greeting':
     case 'warning':
       return 'warning';
     case 'error':
     case 'confirm':
       return 'error';
+    // A greeting is the app saying hello, so it wears the app's own sage green, not a warning's amber
+    case 'greeting':
     default:
       return 'primary';
   }
