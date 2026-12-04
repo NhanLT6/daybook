@@ -477,7 +477,11 @@ test('a plant outline near the right edge cannot widen the scroll area', async (
   });
   await page.goto('/garden');
   const garden = page.locator('.garden');
-  const excess = () => garden.evaluate((element) => element.scrollWidth - element.clientWidth);
+  // Either axis: with classic scrollbars a vertical one also narrows the scene and brings a horizontal one
+  const excess = () =>
+    garden.evaluate(
+      (element) => element.scrollWidth - element.clientWidth + element.scrollHeight - element.clientHeight,
+    );
   await expect.poll(excess).toBe(0);
   await page.getByRole('button', { name: 'Arrange plants' }).click();
   const box = (await page.getByRole('button', { name: 'Move Monstera' }).boundingBox())!;

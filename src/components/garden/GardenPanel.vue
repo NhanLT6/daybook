@@ -568,16 +568,20 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <canvas
-        ref="outlineCanvas"
-        class="garden-pot-outline"
-        :class="{ 'garden-pot-outline--active': capturedPot !== undefined }"
-        :style="{
-          transform: capturedPot !== undefined ? potOffset(capturedPot) : undefined,
-          '--pot-tone': dark ? `url(#${nightFilterId})` : 'brightness(1)',
-        }"
-        aria-hidden="true"
-      />
+      <!-- The lifted pot's snapshot spans its whole plant box, mostly empty below the pot: clipped to the stage so
+           hovering a pot in Arrange mode never adds a scrollbar -->
+      <div class="garden-outline-clip" aria-hidden="true">
+        <canvas
+          ref="outlineCanvas"
+          class="garden-pot-outline"
+          :class="{ 'garden-pot-outline--active': capturedPot !== undefined }"
+          :style="{
+            transform: capturedPot !== undefined ? potOffset(capturedPot) : undefined,
+            '--pot-tone': dark ? `url(#${nightFilterId})` : 'brightness(1)',
+          }"
+          aria-hidden="true"
+        />
+      </div>
 
       <div v-if="dark || deskLit" class="garden-lights" aria-hidden="true">
         <span v-if="deskLit" class="garden-desk-bulb" />
@@ -817,6 +821,13 @@ onBeforeUnmount(() => {
 .garden-pot-outline {
   inset: auto;
   display: none;
+}
+
+.garden-outline-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .garden-pot-outline--active {
