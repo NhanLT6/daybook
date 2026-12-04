@@ -17,7 +17,7 @@ import decorSource from '@/assets/garden/desk-corner.webp';
 
 import { createGardenScene, MAX_STAGE, paintPlantPreview, SPECIES } from './gardenScene';
 import GardenWindow from './GardenWindow.vue';
-import { DESK_SLOT_COUNT, deskDrop, deskPlacement, deskPosition, deskSlots } from './layouts/desk';
+import { DESK_SLOT_COUNT, deskDrop, deskLayout, deskPlacement, deskPosition, deskSlots } from './layouts/desk';
 import { DECOR_KEYS, decorOrigin, decorStyle, DESK_DECOR } from './layouts/deskDecor';
 
 const SCENE_HEIGHT = 630;
@@ -444,6 +444,7 @@ onMounted(() => {
     getHiddenPot: () => capturedPot.value,
     onSlotsChanged: (slots) => (visibleSlots.value = slots),
     layout: {
+      ...deskLayout,
       slots: (width, height) => {
         if (stageSize.value.width !== width || stageSize.value.height !== height) stageSize.value = { width, height };
         const placement = preview.value;

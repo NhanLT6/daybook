@@ -120,6 +120,9 @@ export function deskDrop(
 
 export const deskLayout: GardenLayout = {
   slots: (width, height) => deskSlots(width, height, {}),
+  // No resting place for the can on the desk: it only appears while it pours, sized with the scene
+  canScale: 1.3,
+  toolScale: (_width, height) => height / 630,
 };
 
 export function deskSlots(width: number, height: number, positions: Record<number, DeskPosition>) {

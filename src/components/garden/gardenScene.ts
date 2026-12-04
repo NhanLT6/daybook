@@ -690,9 +690,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
   const canHome = () => layout.canHome?.(width, height);
 
   function paintCan(c: Ctx, now: number) {
-    const home = canHome();
-    if (!home) return;
     const pouring = pours[0];
+    // A layout without a resting place for the can (the desk) only shows it while it pours: it comes in from
+    // just above and right of the plant, fading in, and fades out on the way back
+    const resting = canHome();
+    const home = resting ?? (pouring && { x: pouring.toX + 60 * canScale(), y: pouring.toY - 40 * canScale() });
+    if (!home) return;
     if (!pouring) {
       c.save();
       c.translate(home.x, home.y);
@@ -706,9 +709,11 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     const ease = (value: number) => value * value * (3 - 2 * value);
     let x = pouring.toX,
       y = pouring.toY,
-      tilt = 0;
+      tilt = 0,
+      alpha = 1;
     if (progress < 0.25) {
       const move = ease(progress / 0.25);
+      if (!resting) alpha = move;
       x = home.x + (pouring.toX - home.x) * move;
       y = home.y + (pouring.toY - home.y) * move - Math.sin(move * Math.PI) * 24;
     } else if (progress < 0.7) {
@@ -716,10 +721,12 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     } else {
       const back = ease((progress - 0.7) / 0.3);
       tilt = Math.max(0, 1 - back * 3) * 0.7;
+      if (!resting) alpha = 1 - back;
       x = pouring.toX + (home.x - pouring.toX) * back;
       y = pouring.toY + (home.y - pouring.toY) * back - Math.sin(back * Math.PI) * 24;
     }
     c.save();
+    c.globalAlpha *= alpha;
     c.translate(x, y);
     c.rotate(-tilt);
     c.scale(canScale(), canScale());
