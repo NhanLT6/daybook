@@ -22,6 +22,9 @@ import { paintPlant } from './plants/paint';
 import { paintShovelShape } from './tools/shovel';
 import { paintWateringCan } from './tools/wateringCan';
 
+// Single visitors (bee, butterfly, ladybird, moth) on screen at once, unless the layout says otherwise
+const MAX_VISITORS = 1;
+
 export { newSeed } from './plants/paint';
 export { MAX_STAGE, type GardenPlant } from './growth';
 
@@ -648,6 +651,8 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
       const index = CREATURES.findIndex((creature) => creature.name === name);
       return index < 0 ? 0 : actors[index].filter((actor) => actor.mode !== 'away').length;
     },
+    visitorsOut,
+    stageHeld,
   };
 
   // Run every creature that belongs to the current theme
@@ -658,21 +663,36 @@ export function createGardenScene(canvas: HTMLCanvasElement, options: GardenScen
     });
   }
 
+  // A single visitor is an animal that comes alone: not drifting seeds, and not a group that claims the stage
+  const isSingle = (creature: (typeof CREATURES)[number]) => creature.visitor !== false && !creature.claimsStage;
+
+  function visitorsOut() {
+    let out = 0;
+    eachActive((creature, actor) => {
+      if (isSingle(creature) && actor.mode !== 'away') out++;
+    });
+    return out;
+  }
+
+  function stageHeld() {
+    return CREATURES.some(
+      (creature) => (creature.night === undefined || creature.night === dark) && creature.claimsStage?.(),
+    );
+  }
+
   function updateCreatures(time: number) {
     const dt = Math.min(0.05, time - lastCreatureTime || 0.016);
     lastCreatureTime = time;
-    // A layout can cap how many visitors are out at once (one plant alone gets one insect at a time): while
-    // the cap is reached, visitors still away stay away
-    const cap = layout.maxVisitors ?? Infinity;
-    let out = 0;
+    // Only one single visitor is out at a time (a layout may allow more). A group such as the fireflies shows
+    // many at once, and while it is out the singles stay away until it has gone.
+    const cap = layout.maxVisitors ?? MAX_VISITORS;
+    let out = visitorsOut();
     eachActive((creature, actor) => {
-      if (creature.visitor !== false && actor.mode !== 'away') out++;
-    });
-    eachActive((creature, actor) => {
-      if (creature.visitor !== false && actor.mode === 'away' && out >= cap) return;
+      const single = isSingle(creature);
+      if (single && actor.mode === 'away' && (out >= cap || stageHeld())) return;
       const wasAway = actor.mode === 'away';
       creature.update(actor, world, dt, time);
-      if (creature.visitor !== false && wasAway && actor.mode !== 'away') out++;
+      if (single && wasAway && actor.mode !== 'away') out++;
     });
   }
 

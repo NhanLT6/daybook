@@ -306,8 +306,21 @@ test('lights toggle independently and the canvas cursor indicates interactive pl
   await desk.click();
   await expect(desk).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.garden-desk-bulb')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ceiling light 2' }).click();
+  await page.getByRole('button', { name: 'Ceiling light 3' }).click();
+  await expect(page.locator('.garden-ceiling-wash')).toHaveCount(0);
+  const moonlight = page.locator('.garden-moonlight');
+  await expect(moonlight).toBeVisible();
+  await expect(moonlight).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: test.info().outputPath('garden-moonlight.png') });
+
+  const curtain = page.getByRole('slider', { name: 'Curtain', exact: true });
+  await curtain.press('End');
+  await expect(moonlight).toHaveCSS('opacity', '0.55');
+  await curtain.press('Home');
+  await expect(moonlight).toHaveCSS('opacity', '1');
   await ceiling.click();
-  await expect(page.locator('.garden-ceiling-wash')).toHaveCount(3);
+  await expect(page.locator('.garden-ceiling-wash')).toHaveCount(1);
 });
 
 test('shelf decorations and the desk lamp move independently and keep their positions', async ({ page }) => {
@@ -349,6 +362,48 @@ test('shelf decorations and the desk lamp move independently and keep their posi
   expect((await saved()).lamp.y).toBeCloseTo(0.885, 2);
 });
 
+test('the cat and wall art can be arranged and keep their positions after reload', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('gardenEnabled', 'true'));
+  await page.goto('/garden');
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+
+  const scene = (await page.locator('.garden-canvas').boundingBox())!;
+  const print = (await page.getByRole('button', { name: 'Move Botanical print' }).boundingBox())!;
+  const x = print.x + print.width / 2;
+  const y = print.y + print.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + scene.width * 0.025, y + scene.height * 0.035, { steps: 8 });
+  const guide = page.locator('.garden-drop-zones');
+  await expect(guide).toBeVisible();
+  const wallCoverage = await guide.evaluate((element: HTMLCanvasElement) => {
+    const context = element.getContext('2d')!;
+    const alphaAt = (x: number, y: number) =>
+      context.getImageData(Math.floor(x * element.width), Math.floor(y * element.height), 1, 1).data[3];
+    return { plaster: alphaAt(0.58, 0.22), window: alphaAt(0.25, 0.22), desk: alphaAt(0.2, 0.87) };
+  });
+  expect(wallCoverage.plaster).toBeGreaterThan(0);
+  expect(wallCoverage.window).toBe(0);
+  expect(wallCoverage.desk).toBe(0);
+  await page.mouse.up();
+  await expect(guide).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Move Dried herbs' }).press('ArrowDown');
+  await page.getByRole('button', { name: 'Move Sleeping cat' }).press('ArrowRight');
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).decor);
+  await expect.poll(async () => (await saved())?.botanicalPrint?.x).toBeCloseTo(952 / 1672 + 0.025, 2);
+  await expect.poll(async () => (await saved())?.driedHerbs?.y).toBeCloseTo(128 / 941 + 0.022, 2);
+  await expect.poll(async () => (await saved())?.cat?.x).toBeCloseTo(124 / 1672 + 0.012, 2);
+
+  const positions = await saved();
+  await page.reload();
+  await page.getByRole('button', { name: 'Arrange plants' }).click();
+  const movedPrint = (await page.getByRole('button', { name: 'Move Botanical print' }).boundingBox())!;
+  expect(movedPrint.x - print.x).toBeCloseTo(scene.width * 0.025, 0);
+  expect(movedPrint.y - print.y).toBeCloseTo(scene.height * 0.035, 0);
+  expect(await saved()).toEqual(positions);
+});
+
 test('a dragged pot holds its last clear position across another pot, then resumes', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('gardenEnabled', 'true');
@@ -376,6 +431,18 @@ test('a dragged pot holds its last clear position across another pot, then resum
   await page.mouse.down();
   await page.mouse.move(toX(0.795), y);
   const outline = page.locator('.garden-pot-outline');
+  const guide = page.locator('.garden-drop-zones');
+  await expect(guide).toBeVisible();
+  const deskCoverage = await guide.evaluate((element: HTMLCanvasElement) => {
+    const context = element.getContext('2d')!;
+    const alphaAt = (x: number, y: number) =>
+      context.getImageData(Math.floor(x * element.width), Math.floor(y * element.height), 1, 1).data[3];
+    return { desk: alphaAt(0.19, 0.88), mat: alphaAt(0.51, 0.88), shelf: alphaAt(0.795, 0.456) };
+  });
+  expect(deskCoverage.desk).toBeGreaterThan(0);
+  expect(deskCoverage.mat).toBe(0);
+  expect(deskCoverage.shelf).toBeGreaterThan(0);
+  await page.screenshot({ path: test.info().outputPath('garden-drop-zones.png') });
   await expect(outline).toBeVisible();
   await expect(outline).toHaveCSS('filter', /drop-shadow/);
   await expect(pot).toHaveCSS('opacity', '0');
@@ -405,6 +472,7 @@ test('a dragged pot holds its last clear position across another pot, then resum
   await page.mouse.up();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('garden')!).positions[0].x)).toBeCloseTo(0.914, 2);
   await expect(page.locator('.garden-pot-outline')).toBeHidden();
+  await expect(guide).toHaveCount(0);
 });
 
 test('a decoration keeps its position while blocked and shows a contour highlight', async ({ page }) => {
@@ -502,19 +570,89 @@ test('a plant outline near the right edge cannot widen the scroll area', async (
     .toBe(0);
 });
 
+test('one curtain covers the full window and can be dragged by its fabric or rail', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('gardenEnabled', 'true');
+    localStorage.setItem('app-theme', 'light');
+  });
+  await page.goto('/garden');
+  const curtain = page.getByRole('slider', { name: 'Curtain', exact: true });
+  const drape = page.locator('.curtain-drape');
+  const fabric = page.locator('.curtain-fabric');
+  const rod = (await page.locator('.curtain').boundingBox())!;
+  const window = (await page.locator('.garden-window').boundingBox())!;
+  expect(rod.x).toBeLessThan(window.x);
+  expect(rod.x + rod.width).toBeGreaterThan(window.x + window.width);
+  await expect(curtain).toHaveCount(1);
+  await expect(fabric).toHaveCount(1);
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Open');
+  const gatheredEdge = await fabric.evaluate((element: HTMLCanvasElement) => {
+    const context = element.getContext('2d')!;
+    const alphaAt = (x: number, y: number) =>
+      context.getImageData(Math.floor(element.width * x), Math.floor(element.height * y), 1, 1).data[3];
+    return { upperFold: alphaAt(0.94, 0.24), outsideLowerEdge: alphaAt(0.94, 0.9), lowerFold: alphaAt(0.7, 0.9) };
+  });
+  expect(gatheredEdge.upperFold).toBeGreaterThan(0);
+  expect(gatheredEdge.outsideLowerEdge).toBe(0);
+  expect(gatheredEdge.lowerFold).toBeGreaterThan(0);
+  await page.screenshot({ path: test.info().outputPath('garden-curtain-gathered.png'), animations: 'disabled' });
+  const grabX = rod.x + rod.width * 0.15;
+  const grabY = rod.y + rod.height * 0.88;
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await expect(curtain).toHaveCSS('cursor', 'grabbing');
+  await page.mouse.move(grabX + rod.width * 0.73, grabY, { steps: 8 });
+  await page.mouse.up();
+  // The lower fabric lags the rail and keeps swinging after release, so the drawn cloth is still changing.
+  const clothPixels = () =>
+    fabric.evaluate((element: HTMLCanvasElement) =>
+      Array.from(
+        element.getContext('2d')!.getImageData(0, Math.floor(element.height * 0.8), element.width, 1).data,
+      ).join(),
+    );
+  const released = await clothPixels();
+  await expect.poll(clothPixels, { timeout: 1500 }).not.toBe(released);
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Closed');
+  expect(await drape.evaluate((element) => parseFloat(getComputedStyle(element).width))).toBeCloseTo(rod.width, 0);
+  await page.screenshot({ path: test.info().outputPath('garden-curtain-closed.png'), animations: 'disabled' });
+  await page.reload();
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Closed');
+  const railX = rod.x + rod.width * 0.85;
+  const railY = rod.y;
+  await page.mouse.move(railX, railY);
+  await page.mouse.down();
+  await page.mouse.move(railX - rod.width * 0.74, railY, { steps: 8 });
+  await page.mouse.up();
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Open');
+  await curtain.press('End');
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Closed');
+  await curtain.press('Home');
+  await expect(curtain).toHaveAttribute('aria-valuetext', 'Open');
+});
+
 test('the window slides horizontally in both directions', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('gardenEnabled', 'true');
     localStorage.setItem('app-theme', 'dark');
   });
   await page.goto('/garden');
-  const windowSwitch = page.getByRole('button', { name: 'Sliding window' });
+  const windowSlider = page.getByRole('slider', { name: 'Sliding window' });
   const sash = page.locator('.window-sash');
   const glazing = sash.locator('.window-glass');
   const fixed = page.locator('.window-fixed .window-glass');
   const scenery = page.locator('img.window-view');
+  const outdoorGarden = page.locator('.window-garden');
+  const sky = page.locator('.window-sky');
+  const curtain = page.locator('.curtain-fabric').first();
+  const sunlight = page.locator('.garden-sunlight');
   await expect(scenery).toHaveCount(1);
-  await expect(scenery).toHaveAttribute('src', /window-outside-night/);
+  await expect(scenery).toHaveJSProperty('complete', true);
+  await expect(scenery).toHaveAttribute('src', /window-outside\.webp/);
+  const panorama = await scenery.evaluate((element: HTMLImageElement) => element.currentSrc);
+  await expect(outdoorGarden).toHaveCSS('filter', /brightness\(0\.38\)/);
+  await expect(sky).toHaveCSS('mask-image', /window-sky-mask/);
+  await expect(sky).toHaveCSS('opacity', '1');
+  await expect(sunlight).toHaveCount(0);
   await expect(glazing).toHaveCSS('backdrop-filter', /blur/);
   const treatment = await glazing.evaluate((pane) => getComputedStyle(pane).backdropFilter);
   await expect(fixed).toHaveCSS('backdrop-filter', treatment);
@@ -527,20 +665,33 @@ test('the window slides horizontally in both directions', async ({ page }) => {
   };
   expect(await glassRight()).toBeGreaterThan(outsideX);
   const offset = () => sash.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).m41);
-  await expect(windowSwitch).toHaveCSS('cursor', 'pointer');
-  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'false');
+  await expect(windowSlider).toHaveCSS('cursor', 'grab');
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Closed');
+  await expect(curtain).toHaveCSS('filter', 'none');
+  await expect(curtain).toHaveCSS('backdrop-filter', 'none');
   expect(await offset()).toBe(0);
 
-  await windowSwitch.click();
-  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'true');
-  const midpoint = await sash.evaluate((element) => {
-    const motion = element.getAnimations()[0];
-    motion.pause();
-    motion.currentTime = 230;
-    const middle = new DOMMatrix(getComputedStyle(element).transform).m41;
-    motion.finish();
-    return middle;
-  });
+  const grip = (await windowSlider.boundingBox())!;
+  const grabX = grip.x + grip.width * 0.8;
+  const grabY = grip.y + grip.height * 0.97;
+  await page.mouse.move(grabX, grabY);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Closed');
+  await page.mouse.down();
+  await page.mouse.move(grabX - grip.width * 0.24, grabY, { steps: 6 });
+  await expect(windowSlider).toHaveCSS('cursor', 'grabbing');
+  const midpoint = await offset();
+  expect(midpoint).toBeLessThan(0);
+  await page.mouse.up();
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', /^(4[5-9]|5[0-5])% open$/);
+  expect(await offset()).toBeCloseTo(midpoint, 0);
+
+  await page.mouse.down();
+  await page.mouse.move(grabX - grip.width * 0.52, grabY, { steps: 6 });
+  await page.mouse.up();
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Open');
+  await expect(page.locator('.curtain--open')).toBeVisible();
   const open = await offset();
   expect(open).toBeLessThan(-100);
   expect(midpoint).toBeGreaterThan(open);
@@ -549,13 +700,58 @@ test('the window slides horizontally in both directions', async ({ page }) => {
   const movingPane = (await glazing.boundingBox())!;
   expect(Math.abs(movingPane.x - leftPane.x)).toBeLessThan(10);
   expect(await scenery.boundingBox()).toEqual(outside);
+  await page.screenshot({ path: test.info().outputPath('garden-window-night.png') });
   await page.getByRole('button', { name: 'Light mode', exact: true }).click();
-  await expect(scenery).toHaveAttribute('src', /window-outside-day/);
-  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'true');
+  await expect(scenery).toHaveJSProperty('currentSrc', panorama);
+  await expect(outdoorGarden).toHaveCSS('filter', /brightness\(1\)/);
+  await expect(sky).toHaveCSS('opacity', '0');
+  expect(await scenery.boundingBox()).toEqual(outside);
+  await page.screenshot({ path: test.info().outputPath('garden-window-day.png') });
+  await expect(sunlight).toBeVisible();
+  await expect(page.locator('.garden-moonlight')).toHaveCount(0);
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Open');
 
-  await windowSwitch.press('Enter');
-  await expect(windowSwitch).toHaveAttribute('aria-pressed', 'false');
+  await page.mouse.move(grip.x + grip.width * 0.43, grip.y + grip.height * 0.65);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width * 0.95, grip.y + grip.height * 0.65, { steps: 8 });
+  await page.mouse.up();
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Closed');
   await expect.poll(offset).toBe(0);
+  await windowSlider.press('ArrowLeft');
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', '10% open');
+  await windowSlider.press('Home');
+  await expect(windowSlider).toHaveAttribute('aria-valuetext', 'Closed');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(sash).toHaveCSS('transition-duration', '0s');
+  await expect(outdoorGarden).toHaveCSS('transition-duration', '0s');
+  await expect(sky).toHaveCSS('transition-duration', '0s');
+  await expect(curtain).toHaveCSS('animation-name', 'none');
+});
+
+test.describe('window and curtain touch controls', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('touch drags leave both at intermediate positions', async ({ page, context }) => {
+    await page.addInitScript(() => localStorage.setItem('gardenEnabled', 'true'));
+    await page.goto('/garden');
+    const client = await context.newCDPSession(page);
+    const touchDrag = async (x: number, y: number, dx: number) => {
+      const start = { x: Math.round(x), y: Math.round(y) };
+      const end = { x: Math.round(x + dx), y: start.y };
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+
+    const windowSlider = page.getByRole('slider', { name: 'Sliding window' });
+    const window = (await windowSlider.boundingBox())!;
+    await touchDrag(window.x + window.width * 0.75, window.y + window.height * 0.73, -window.width * 0.24);
+    await expect(windowSlider).toHaveAttribute('aria-valuetext', /^(4[5-9]|5[0-5])% open$/);
+
+    const curtain = page.getByRole('slider', { name: 'Curtain', exact: true });
+    const rod = (await page.locator('.curtain').boundingBox())!;
+    await touchDrag(rod.x + rod.width * 0.13, rod.y + rod.height * 0.85, rod.width * 0.35);
+    await expect(curtain).toHaveAttribute('aria-valuetext', /^(49|50|51)% closed$/);
+    await expect(windowSlider).toHaveAttribute('aria-valuetext', /^(4[5-9]|5[0-5])% open$/);
+  });
 });

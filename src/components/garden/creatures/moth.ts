@@ -482,8 +482,8 @@ function nextGoal(moth: Actor, world: GardenWorld) {
 
 function updateMoth(moth: Actor, world: GardenWorld, dt: number, time: number) {
   moth.timer -= dt;
-  // Fireflies come first: with four or more about, moths stay away and any moth here leaves
-  const crowded = world.onScreen('firefly') >= 4;
+  // The fireflies come first: while a swarm is about (or waiting for the stage), moths stay away and any here leaves
+  const crowded = world.stageHeld();
   if (moth.mode === 'away') {
     if (moth.timer <= 0 && !crowded) enter(moth, world);
     return;

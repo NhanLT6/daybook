@@ -37,8 +37,11 @@ A new plant starts as a seedling. Use Add plant to pick a species, then preview 
   keys also move a focused pot.
 - Arrange plants also allows moving decorative objects and books between shelves and the desk. The desk lamp stays on the desk, and its pool of light follows it. Decoration positions are saved with the garden.
 - While dragging across an obstruction, an item stays at its last clear position. Grab the artwork directly to move a plant or decoration. The outline follows the silhouette and turns amber at a blocked position. Passing over a pot leaves it still, and releasing directly on it swaps the pots.
-- Click the window to slide its right pane over the fixed left pane. Both panes use the same glazing, so they obscure more of the view where they overlap. The window framing clips a single outdoor panorama, with separate day and night assets in `src/assets/garden/`.
-- Dark mode lights three recessed ceiling spots and the desk lamp, with warm light bounced off the walls and desk and a cool night view through the window. Click a ceiling light or the desk lamp to toggle it.
+- Drag the glass or sill to slide the right pane over the fixed left pane. Both panes use the same glazing, so they obscure more of the view where they overlap. The outdoor panorama stays in place as the lighting changes. A sky mask keeps the night sky, stars, and moon behind the foliage.
+- Drag the sheer curtain or its rail to cover the window. Both the window and the curtain also respond to the arrow keys, Home, and End.
+- Curtain cloth (`curtainCloth.ts`, drawn by `GardenCurtainFabric.vue`): a fold is a depth profile, not a sine. Pleats are evenly spaced at the rail and wander lower down, each fold has its own depth, and bunched cloth has fewer, fatter folds. Steep cloth is thicker and so more opaque; light follows the surface normal. The folds are lit on a coarse grid and interpolated (full-resolution per-pixel trig was 87 ms, now ~12 ms), and the cloth is repainted at most once per frame.
+- Curtain motion (`curtainSway.ts`): 32 strips, each a short chain of points pinned at the rail. Changes in the rail's speed kick the points below, so the hem lags, overshoots and settles on its own; a breeze (stronger with the window open) keeps it breathing. `warpCloth` pulls each pixel sideways by its strip's offset, so no seams. No keyframes or `skewX`. Idle cloth renders at 30 fps, touched cloth at full rate; reduced motion paints it static.
+- Dark mode brings cool moonlight through the window onto the wall and desk. Drawing the curtain softens it. Three recessed ceiling spots and the desk lamp add warm light and can be toggled independently.
 - Settings enables or disables the Garden page. Old layout preferences are ignored. The nine desk slots use plant
   indices 0–8. Saved plants in the former hanging slots 9–10 stay in storage.
 
@@ -89,8 +92,20 @@ A new plant starts as a seedling. Use Add plant to pick a species, then preview 
   (`rimLight`, baked into cached plant bitmaps) and a grade; dusk has no sun and a warm soft-light lamp glow.
   Dust drifts in the beam (`lightShaft`). The scene checks the clock once a minute. Dark mode is moonlight: the
   same light map in cool slate, plus the night colour filter; `Decor.lit` keeps the espresso power light glowing.
-- `shelf.ts` provides the wooden shelf used by the legacy room renderer. `maxVisitors` on a layout can cap how many
-  insects are out at once. Creatures with `visitor: false` (drifting seeds) do not count.
+- `shelf.ts` provides the wooden shelf used by the legacy room renderer.
+
+## Insects on screen
+
+- Single visitors (bee, butterfly, ladybird, moth) are capped at **one at a time** (`MAX_VISITORS` in `gardenScene.ts`;
+  a layout's `maxVisitors` overrides it, the legacy room uses 5). Creatures with `visitor: false` (drifting seeds) do
+  not count.
+- Fireflies are the exception: a **swarm** of 3–5 (`creatures/firefly.ts`: the female on a leaf plus males) shows
+  many at once. A creature with `claimsStage()` is exempt from the cap and holds the stage: `world.stageHeld()` is
+  true from when its swarm is due until the last firefly has gone, singles stay away, and a moth still out flies off
+  (`moth.ts` checks `stageHeld`). The swarm starts once `world.visitorsOut()` is 0, members arrive over about nine
+  seconds, the males drift off past the side of the scene when their time is up, and the swarm then rests 45–90 s
+  (shorter, 3–6 s, at the very start). Roughly 55 s on, 50–95 s between swarms in a 20-minute simulation.
+- Adding a group creature: give it `claimsStage` and let one member tick its clock, as the female does.
 
 ## Succulents
 `plants/rosette.ts` paints echeveria rosettes for every succulent: leaves on the golden angle, built in 3D and

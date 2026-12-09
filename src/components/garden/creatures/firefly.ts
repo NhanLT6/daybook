@@ -6,6 +6,10 @@ import { linear, radial } from './paint';
 // Fireflies, side view facing +x. Like the common North American firefly: a male drifts low and slow, and every
 // five to seven seconds gives one half-second flash while swooping up in a J. Between flashes he is dark and
 // nearly invisible. A female waits on a leaf and answers about two seconds after a flash, shorter and dimmer.
+//
+// They come as a swarm of three to five, gathering over a few seconds. While a swarm is out (or waiting for the
+// single visitors to leave) the other insects stay away; the males fly off the side of the scene when their time
+// is up, and only once every firefly has gone do the others come back.
 
 const FEMALE = 0;
 // Brightness over one flash: quick rise, short hold, slower fade
@@ -21,6 +25,39 @@ function flashLevel(age: number, length = FLASH) {
 }
 // When the last male flash happened, so a female can answer it
 let lastMaleFlash = -100;
+
+// The swarm as a whole: resting, due (waiting for the stage to clear) or out
+interface Swarm {
+  phase: 'rest' | 'due' | 'out';
+  timer: number;
+  age: number;
+  // How many fireflies (slot 0, the female, plus males) are in this swarm, and which swarm it is
+  size: number;
+  round: number;
+}
+const freshSwarm = (round = 0): Swarm => ({ phase: 'rest', timer: between(3, 6), age: 0, size: 0, round });
+let swarm = freshSwarm();
+
+// Once everyone has arrived and gone, the swarm rests for a good while before the next one
+function tickSwarm(world: GardenWorld, dt: number) {
+  if (swarm.phase === 'rest') {
+    swarm.timer -= dt;
+    if (swarm.timer <= 0) swarm.phase = 'due';
+  } else if (swarm.phase === 'due') {
+    // Wait for any single visitor still on screen to leave; they are told to go while a swarm is due
+    if (world.visitorsOut() === 0) {
+      swarm.phase = 'out';
+      swarm.age = 0;
+      swarm.round++;
+      swarm.size = pick([3, 4, 5]);
+    }
+  } else {
+    swarm.age += dt;
+    // Late arrivals join within about nine seconds, so after that an empty scene means the swarm is over
+    if (swarm.age > 12 && world.onScreen('firefly') === 0)
+      Object.assign(swarm, freshSwarm(swarm.round), { timer: between(45, 90) });
+  }
+}
 
 // Body, lantern lit by `glow` (0-1). Feet on y = 0; about the size of the bee.
 function paintFirefly(c: Ctx, glow: number) {
@@ -119,7 +156,9 @@ function appear(fly: Actor, world: GardenWorld, female: boolean) {
   if (female) {
     const planted = world.plantedIndices();
     if (!planted.length) {
-      fly.timer = 10;
+      // No plant to wait on yet: try again shortly
+      fly.timer = 3;
+      fly.loaded = false;
       return;
     }
     const index = pick(planted),
@@ -128,7 +167,7 @@ function appear(fly: Actor, world: GardenWorld, female: boolean) {
     fly.perch = { index, spot: pick(tops.slice(Math.floor(tops.length / 3))) ?? world.rimSpot(index) };
     fly.facing = Math.random() < 0.5 ? 1 : -1;
     fly.mode = 'perch';
-    fly.timer = between(40, 80);
+    fly.timer = between(35, 55);
     return;
   }
   // Males rise out of the plants low on the shelf and drift
@@ -138,7 +177,7 @@ function appear(fly: Actor, world: GardenWorld, female: boolean) {
     y: between(0.5, 0.9) * world.height,
     vx: 0,
     vy: 0,
-    timer: between(20, 45),
+    timer: between(18, 40),
     next: null,
     bob: between(1, 3),
     goal: { x: 0, y: 0 },
@@ -157,8 +196,20 @@ function wander(fly: Actor, world: GardenWorld) {
 function updateFirefly(fly: Actor, world: GardenWorld, dt: number, time: number) {
   fly.timer -= dt;
   const female = fly.kind === FEMALE;
+  // One member runs the swarm's clock for everyone
+  if (female) tickSwarm(world, dt);
   if (fly.mode === 'away') {
-    if (fly.timer <= 0) appear(fly, world, female);
+    if (swarm.phase !== 'out' || fly.kind >= swarm.size) return;
+    // Join this swarm: arrive after a short random delay so they gather rather than pop in together
+    if (fly.rounds !== swarm.round) {
+      fly.rounds = swarm.round;
+      fly.loaded = false;
+      fly.timer = between(0.3, 9);
+    }
+    if (!fly.loaded && fly.timer <= 0) {
+      fly.loaded = true;
+      appear(fly, world, female);
+    }
     return;
   }
 
@@ -171,10 +222,7 @@ function updateFirefly(fly: Actor, world: GardenWorld, dt: number, time: number)
     const since = time - lastMaleFlash;
     if (since > 1.9 && since < 2.1 && time - fly.phase > 3) fly.phase = time;
     fly.glow = 0.75 * flashLevel(time - fly.phase, 0.6);
-    if (fly.timer <= 0) {
-      fly.mode = 'away';
-      fly.timer = between(15, 30);
-    }
+    if (fly.timer <= 0) fly.mode = 'away';
     return;
   }
 
@@ -195,20 +243,23 @@ function updateFirefly(fly: Actor, world: GardenWorld, dt: number, time: number)
     fly.next = null;
   }
   fly.stops -= dt;
-  if (fly.stops <= 0) wander(fly, world);
+  if (fly.mode === 'drift' && fly.stops <= 0) wander(fly, world);
   const dx = fly.goal.x - fly.x,
     dy = fly.goal.y - fly.y,
     distance = Math.hypot(dx, dy) || 1;
-  const want = Math.min(11, distance);
+  const want = Math.min(fly.mode === 'leave' ? 22 : 11, distance);
   fly.vx = approach(fly.vx, (dx / distance) * want, 0.8, dt);
   fly.vy = approach(fly.vy, (dy / distance) * want, 0.8, dt);
   fly.x += fly.vx * dt;
   fly.y += fly.vy * dt;
   if (Math.abs(fly.vx) > 2) fly.facing = Math.sign(fly.vx);
-  // Leaves quietly: it simply stops flashing once its time is up
-  if (fly.timer <= 0 && age > FLASH) {
+  // When its time is up (after a flash has faded) it drifts off past the side of the scene, still flashing now
+  // and then, and is gone once it is out of sight
+  if (fly.mode === 'drift' && fly.timer <= 0 && age > FLASH) {
+    fly.mode = 'leave';
+    fly.goal = world.exitPoint();
+  } else if (fly.mode === 'leave' && distance < 12) {
     fly.mode = 'away';
-    fly.timer = between(15, 40);
   }
 }
 
@@ -216,12 +267,9 @@ export const firefly: Creature = {
   name: 'firefly',
   night: true,
   count: 5,
-  // Slot 0 is the female on a leaf; the males turn up one by one and come and go, so all five are rare
-  create: (slot) =>
-    makeActor({
-      kind: slot,
-      timer: slot === FEMALE ? between(4, 8) : slot === 1 ? between(0.5, 2) : between(6, 30) * (slot - 1),
-    }),
+  // Slot 0 is the female on a leaf; the males are the other slots. Who turns up is decided by the swarm
+  claimsStage: () => swarm.phase !== 'rest',
+  create: (slot) => makeActor({ kind: slot, timer: 1 }),
   update: updateFirefly,
   paint(c, fly) {
     c.save();
@@ -258,5 +306,6 @@ export const firefly: Creature = {
   },
   reset: () => {
     lastMaleFlash = -100;
+    swarm = freshSwarm(swarm.round);
   },
 };

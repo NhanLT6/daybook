@@ -1,4 +1,8 @@
-import type { DeskPosition } from './desk';
+import type { DeskFootprint, DeskPosition } from './desk';
+
+import botanicalPrint from '@/assets/garden/botanical-print.webp';
+import cat from '@/assets/garden/cat.webp';
+import driedHerbs from '@/assets/garden/dried-herbs.webp';
 
 const IMAGE_WIDTH = 1672;
 const IMAGE_HEIGHT = 941;
@@ -6,6 +10,8 @@ const IMAGE_HEIGHT = 941;
 type Pixel = readonly [number, number];
 interface Decoration {
   label: string;
+  surface?: 'wall' | 'desk';
+  image?: string;
   foot: Pixel;
   crop: readonly [left: number, top: number, width: number, height: number];
   outline: readonly Pixel[];
@@ -188,10 +194,91 @@ export const DESK_DECOR = {
     halfWidth: 0.038,
     halfDepth: 0.022,
   },
+  cat: {
+    label: 'Sleeping cat',
+    surface: 'desk',
+    image: cat,
+    foot: [124, 861],
+    crop: [31, 773, 186, 88],
+    outline: [
+      [31, 832],
+      [50, 802],
+      [80, 777],
+      [120, 773],
+      [155, 782],
+      [182, 794],
+      [216, 798],
+      [213, 836],
+      [192, 857],
+      [69, 861],
+      [40, 851],
+    ],
+    halfWidth: 93 / IMAGE_WIDTH,
+    halfDepth: 0.01,
+  },
+  driedHerbs: {
+    label: 'Dried herbs',
+    surface: 'wall',
+    image: driedHerbs,
+    foot: [819, 128],
+    crop: [780, 83, 78, 90],
+    outline: [
+      [810, 83],
+      [825, 83],
+      [834, 115],
+      [855, 145],
+      [858, 163],
+      [822, 173],
+      [798, 168],
+      [780, 154],
+      [785, 139],
+      [807, 113],
+    ],
+    halfWidth: 39 / IMAGE_WIDTH,
+    halfDepth: 45 / IMAGE_HEIGHT,
+  },
+  botanicalPrint: {
+    label: 'Botanical print',
+    surface: 'wall',
+    image: botanicalPrint,
+    foot: [952, 211],
+    crop: [909, 159, 86, 104],
+    outline: [
+      [909, 159],
+      [995, 159],
+      [995, 263],
+      [909, 263],
+    ],
+    halfWidth: 43 / IMAGE_WIDTH,
+    halfDepth: 52 / IMAGE_HEIGHT,
+  },
 } as const satisfies Record<string, Decoration>;
 
 export type DecorKey = keyof typeof DESK_DECOR;
-export const DECOR_KEYS = Object.keys(DESK_DECOR) as DecorKey[];
+const decorations: Record<DecorKey, Decoration> = DESK_DECOR;
+export const DECOR_KEYS = Object.keys(decorations) as DecorKey[];
+export const isWallDecor = (key: DecorKey) => decorations[key].surface === 'wall';
+export const allowsShelf = (key: DecorKey) => key !== 'lamp' && !decorations[key].surface;
+
+export function wallPlacement(key: DecorKey, point: DeskPosition, occupied: DeskFootprint[]) {
+  const { halfWidth, halfDepth } = decorations[key];
+  const { x, y } = point;
+  // Keep the artwork on the plaster between the window and the shelf area.
+  if (
+    x - halfWidth < 0.46 ||
+    x + halfWidth > 0.636 ||
+    y - halfDepth < 0.047 ||
+    y + halfDepth > 0.51 ||
+    (y + halfDepth > 0.35 && x + halfWidth > 0.59)
+  )
+    return null;
+  const blocked = occupied.some(
+    (other) =>
+      Math.abs(x - other.x) < halfWidth + other.halfWidth + 0.008 &&
+      Math.abs(y - other.y) < halfDepth + other.halfDepth + 0.01,
+  );
+  return blocked ? null : point;
+}
 
 export function decorOrigin(key: DecorKey): DeskPosition {
   const [x, y] = DESK_DECOR[key].foot;
@@ -199,7 +286,8 @@ export function decorOrigin(key: DecorKey): DeskPosition {
 }
 
 export function decorStyle(key: DecorKey, position: DeskPosition) {
-  const [left, top, width, height] = DESK_DECOR[key].crop;
+  const decoration = decorations[key];
+  const [left, top, width, height] = decoration.crop;
   const origin = decorOrigin(key);
   const polygon = DESK_DECOR[key].outline
     .map(([x, y]) => `${((x - left) / width) * 100}% ${((y - top) / height) * 100}%`)
@@ -213,7 +301,13 @@ export function decorStyle(key: DecorKey, position: DeskPosition) {
     '--decor-foot-x': `${((DESK_DECOR[key].foot[0] - left) / width) * 100}%`,
     '--decor-foot-y': `${((DESK_DECOR[key].foot[1] - top) / height) * 100}%`,
     '--decor-shadow-width': `${((DESK_DECOR[key].halfWidth * 2 * IMAGE_WIDTH) / width) * 100}%`,
-    '--decor-size': `${(IMAGE_WIDTH / width) * 100}% ${(IMAGE_HEIGHT / height) * 100}%`,
-    '--decor-offset': `${(left / (IMAGE_WIDTH - width)) * 100}% ${(top / (IMAGE_HEIGHT - height)) * 100}%`,
+    '--decor-art': decoration.image ? `url(${decoration.image})` : 'var(--decor-image)',
+    '--decor-size': decoration.image
+      ? '100% 100%'
+      : `${(IMAGE_WIDTH / width) * 100}% ${(IMAGE_HEIGHT / height) * 100}%`,
+    '--decor-offset': decoration.image
+      ? '0 0'
+      : `${(left / (IMAGE_WIDTH - width)) * 100}% ${(top / (IMAGE_HEIGHT - height)) * 100}%`,
+    '--decor-art-clip': decoration.image ? 'none' : 'var(--decor-clip)',
   };
 }

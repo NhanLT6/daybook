@@ -156,6 +156,10 @@ export interface GardenWorld {
   airPoint: () => Goal;
   // How many of the named creature are on screen now
   onScreen: (name: string) => number;
+  // How many single visitors (everything but a stage-claiming group like the fireflies) are on screen now
+  visitorsOut: () => number;
+  // True while a group (the fireflies) has the stage to itself: single visitors stay away or leave
+  stageHeld: () => boolean;
   exitPoint: () => Goal;
 }
 
@@ -168,6 +172,9 @@ export interface Creature {
   count: number;
   // false for things that are not animals coming to visit (drifting seeds): a layout's maxVisitors skips them
   visitor?: boolean;
+  // A group that may show many at once and wants the stage to itself (fireflies). While this returns true, single
+  // visitors stay away; the group itself is not held back by the one-visitor limit.
+  claimsStage?: () => boolean;
   create: (slot: number) => Actor;
   update: (actor: Actor, world: GardenWorld, dt: number, time: number) => void;
   paint: (c: Ctx, actor: Actor, time: number) => void;

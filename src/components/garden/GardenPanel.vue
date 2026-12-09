@@ -15,18 +15,30 @@ import { onKeyStroke, useResizeObserver } from '@vueuse/core';
 import deskBackground from '@/assets/garden/desk-corner-clear.webp';
 import decorSource from '@/assets/garden/desk-corner.webp';
 
+import GardenCurtain from './GardenCurtain.vue';
+import GardenDropZones from './GardenDropZones.vue';
 import { createGardenScene, MAX_STAGE, paintPlantPreview, SPECIES } from './gardenScene';
 import GardenWindow from './GardenWindow.vue';
+import { DESK_DAYLIGHT, OUTDOOR_NIGHT } from './layouts/daylight';
 import { DESK_SLOT_COUNT, deskDrop, deskLayout, deskPlacement, deskPosition, deskSlots } from './layouts/desk';
-import { DECOR_KEYS, decorOrigin, decorStyle, DESK_DECOR } from './layouts/deskDecor';
+import {
+  allowsShelf,
+  DECOR_KEYS,
+  decorOrigin,
+  decorStyle,
+  DESK_DECOR,
+  isWallDecor,
+  wallPlacement,
+} from './layouts/deskDecor';
 
 const SCENE_HEIGHT = 630;
 const ceilingLights = ['17%', '50%', '83%'];
 
 const fullscreen = defineModel<boolean>('fullscreen', { required: true });
 const editing = ref(false);
-const windowOpen = ref(false);
-const { plants, positions, placePots, decor, placeDecor, plant, clear, water } = useGarden();
+const windowOpen = ref(0);
+const { plants, positions, placePots, decor, placeDecor, curtain, plant, clear, water } = useGarden();
+const curtainDraw = ref(curtain.value);
 const theme = useTheme();
 
 const stage = ref<HTMLDivElement>();
@@ -47,14 +59,14 @@ const dragBlocked = ref(false);
 const scene = shallowRef<GardenScene>();
 const draft = shallowRef<Record<number, DeskPosition> | null>(null);
 const decorDraft = shallowRef<{ key: DecorKey; target: DeskPosition } | null>(null);
-const decorPosition = (key: DecorKey) => decor.value[key] ?? decorOrigin(key);
+const decorPosition = (key: DecorKey) => decor.value[key] ?? (key === 'cat' ? initialCatPosition : decorOrigin(key));
 const decorationStyles = computed(() =>
   Object.fromEntries(DECOR_KEYS.map((key) => [key, decorStyle(key, decorPosition(key))])),
 );
 const displayedDecor = (key: DecorKey) =>
   decorDraft.value?.key === key ? decorDraft.value.target : decorPosition(key);
-const decorFootprints = (except?: DecorKey) =>
-  DECOR_KEYS.filter((key) => key !== except).map((key) => {
+const decorFootprints = (except?: DecorKey, wall = false) =>
+  DECOR_KEYS.filter((key) => key !== except && isWallDecor(key) === wall).map((key) => {
     const { halfWidth, halfDepth } = DESK_DECOR[key];
     return { ...decorPosition(key), halfWidth, halfDepth };
   });
@@ -116,17 +128,61 @@ function choose(species: SpeciesKey) {
 }
 
 const plantFootprints = () => occupiedIndices.value.map((index) => deskPosition(index, positions.value));
+const initialCatPosition = findCatSpot();
+
+function findCatSpot() {
+  const home = decorOrigin('cat');
+  if (decor.value.cat) return home;
+  // Older gardens may already have a pot or decoration at the cat's starting spot.
+  const pots = plantFootprints();
+  const occupied = [...pots, ...decorFootprints('cat')];
+  for (const x of [home.x, 0.13, 0.21, 0.28, 0.79, 0.86, 0.93]) {
+    for (const y of [home.y, 0.86, 0.8]) {
+      const spot = deskPlacement({ x, y }, occupied, DESK_DECOR.cat, false);
+      // Leave the pot artwork and its drag handle clear of the cat's larger silhouette.
+      if (
+        spot &&
+        !pots.some((pot) => Math.abs(x - pot.x) < DESK_DECOR.cat.halfWidth + 0.025 && Math.abs(y - pot.y) < 0.09)
+      )
+        return spot;
+    }
+  }
+  return home;
+}
 
 function placementAt(point: DeskPosition) {
   return deskPlacement(point, [...plantFootprints(), ...decorFootprints()]);
+}
+
+function decorationPlacement(key: DecorKey) {
+  if (isWallDecor(key)) {
+    const occupied = decorFootprints(key, true);
+    return (point: DeskPosition) => wallPlacement(key, point, occupied);
+  }
+  const occupied = [...plantFootprints(), ...decorFootprints(key)];
+  return (point: DeskPosition) => deskPlacement(point, occupied, DESK_DECOR[key], allowsShelf(key));
 }
 
 function decorPlacement(key: DecorKey, point: DeskPosition) {
   const origin = decorPosition(key);
   // The starting pose is always available, including the authored desk and shelf edges.
   if (Math.hypot(point.x - origin.x, point.y - origin.y) < 0.008) return origin;
-  return deskPlacement(point, [...plantFootprints(), ...decorFootprints(key)], DESK_DECOR[key], key !== 'lamp');
+  return decorationPlacement(key)(point);
 }
+
+const dropGuide = computed(() => {
+  const key = draggedDecor.value;
+  if (key) return { wall: isWallDecor(key), placement: decorationPlacement(key), swaps: [] };
+
+  const index = draggedPot.value;
+  if (index === undefined) return null;
+  const decorations = decorFootprints();
+  const others = occupiedIndices.value.filter((other) => other !== index);
+  const pots = others.map((other) => deskPosition(other, positions.value));
+  const occupied = [...pots, ...decorations];
+  const swaps = pots.filter((point) => deskDrop(point, index, positions.value, occupiedIndices.value, decorations));
+  return { wall: false, placement: (point: DeskPosition) => deskPlacement(point, occupied), swaps };
+});
 
 function previewPlacement(point: DeskPosition) {
   if (!pending.value) return;
@@ -419,6 +475,7 @@ watch(editing, (active) => {
 });
 
 const dark = computed(() => theme.current.value.dark);
+const outdoorLighting = computed(() => (dark.value ? OUTDOOR_NIGHT : DESK_DAYLIGHT.outdoors));
 const lightOverrides = ref<Record<string, boolean>>({});
 const isLit = (id: string) => lightOverrides.value[id] ?? dark.value;
 const toggleLight = (id: string) => {
@@ -494,6 +551,11 @@ onBeforeUnmount(() => {
       '--night-brightness': nightBrightness,
       '--ceiling-level': ceilingLevel,
       '--desk-level': deskLit ? 1 : 0,
+      '--curtain-transmission': 1 - 0.45 * (curtainDraw / 100),
+      '--sun-color': DESK_DAYLIGHT.sunColor,
+      '--sun-strength': DESK_DAYLIGHT.sunStrength,
+      '--sun-desk-reach': DESK_DAYLIGHT.deskReach,
+      '--moon-strength': outdoorLighting.moonlight,
     }"
   >
     <div
@@ -506,9 +568,17 @@ onBeforeUnmount(() => {
       @pointercancel="cancelDrag"
       @lostpointercapture.self="cancelDrag"
     >
-      <GardenWindow :open="windowOpen" :dark="dark">
+      <GardenWindow
+        v-model="windowOpen"
+        :dark="dark"
+        :lighting="outdoorLighting"
+        :disabled="editing || !!pending"
+        @tap="onClick"
+        @double-tap="onDoubleClick"
+      >
         <img :src="deskBackground" alt="" class="garden-backdrop" width="1672" height="941" />
       </GardenWindow>
+      <GardenDropZones v-if="dropGuide" v-bind="dropGuide" />
       <span
         v-for="slot in occupiedSlots"
         :key="slot.index"
@@ -551,7 +621,7 @@ onBeforeUnmount(() => {
         v-for="key in DECOR_KEYS"
         :key="key"
         class="garden-decoration"
-        :class="{ 'garden-decoration--dragged': draggedDecor === key }"
+        :class="{ 'garden-decoration--dragged': draggedDecor === key, 'garden-decoration--wall': isWallDecor(key) }"
         :style="{ ...decorationStyles[key], transform: decorOffset(key) }"
       >
         <div class="garden-decoration-figure" aria-hidden="true">
@@ -566,6 +636,16 @@ onBeforeUnmount(() => {
           :title="`Move ${DESK_DECOR[key].label}`"
           @keydown="moveDecorWithKeyboard($event, key)"
         />
+      </div>
+
+      <template v-if="!dark">
+        <div class="garden-day-shade" aria-hidden="true" />
+        <div class="garden-sunlight" aria-hidden="true">
+          <span class="garden-sun-patch" />
+        </div>
+      </template>
+      <div v-else class="garden-moonlight" aria-hidden="true">
+        <span class="garden-moon-patch" />
       </div>
 
       <!-- The lifted pot's snapshot spans its whole plant box, mostly empty below the pot: clipped to the stage so
@@ -589,13 +669,14 @@ onBeforeUnmount(() => {
       <div v-if="litCeiling.length" class="garden-ceiling-spill" aria-hidden="true">
         <span v-for="left in litCeiling" :key="left" class="garden-ceiling-wash" :style="{ left }" />
       </div>
-      <button
-        type="button"
-        class="garden-window-switch"
-        aria-label="Sliding window"
-        :aria-pressed="windowOpen"
+      <GardenCurtain
+        v-model="curtainDraw"
+        :open="windowOpen > 0"
+        :dark="dark"
         :disabled="editing || !!pending"
-        @click="windowOpen = !windowOpen"
+        @commit="curtain = $event"
+        @tap="onClick"
+        @double-tap="onDoubleClick"
       />
       <button
         type="button"
@@ -810,6 +891,14 @@ onBeforeUnmount(() => {
   background: radial-gradient(ellipse, #30281e46, transparent 70%);
 }
 
+.garden-decoration--wall::before {
+  content: none;
+}
+
+.garden-decoration--wall .garden-decoration-figure {
+  filter: drop-shadow(2px 4px 2px #40322138);
+}
+
 .garden-decoration-figure,
 .garden-decoration-art,
 .garden-pot-outline {
@@ -835,11 +924,11 @@ onBeforeUnmount(() => {
 }
 
 .garden-decoration-art {
-  background-image: var(--decor-image);
+  background-image: var(--decor-art);
   background-size: var(--decor-size);
   background-position: var(--decor-offset);
   background-repeat: no-repeat;
-  clip-path: var(--decor-clip);
+  clip-path: var(--decor-art-clip);
 }
 
 .garden--dark .garden-decoration-art {
@@ -865,6 +954,90 @@ onBeforeUnmount(() => {
 .garden--blocked .garden-decoration--dragged,
 .garden--blocked .garden-pot-outline--active {
   --drag-outline: #ffd28a;
+}
+
+.garden-day-shade,
+.garden-sunlight,
+.garden-moonlight {
+  position: absolute;
+  inset: 0;
+  clip-path: var(--window-cutout);
+  pointer-events: none;
+}
+
+.garden-day-shade,
+.garden-sunlight {
+  opacity: calc(var(--sun-strength) * var(--curtain-transmission));
+}
+
+.garden-day-shade {
+  mix-blend-mode: multiply;
+  mask-image: linear-gradient(transparent, #000 13%, #000 95%, transparent);
+  background: linear-gradient(112deg, transparent 33%, #c0a17a25 64%, #ba9a791b);
+}
+
+.garden-sunlight {
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 44% 32% at 19% 49%, color-mix(in srgb, var(--sun-color) 53%, transparent), transparent),
+    radial-gradient(ellipse 39% 20% at 25% 86%, color-mix(in srgb, var(--sun-color) 39%, transparent), transparent);
+}
+
+.garden-sun-patch {
+  position: absolute;
+  inset: 0;
+  filter: blur(5px);
+}
+
+.garden-sun-patch::before,
+.garden-sun-patch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    166deg,
+    transparent 65%,
+    color-mix(in srgb, var(--sun-color) 67%, transparent) 78%,
+    color-mix(in srgb, var(--sun-color) 43%, transparent) 91%,
+    transparent 96%
+  );
+}
+
+.garden-sun-patch::before {
+  clip-path: polygon(2% 78%, 21% 75%, calc(var(--sun-desk-reach) - 12%) 93%, 6% 94%);
+}
+
+.garden-sun-patch::after {
+  clip-path: polygon(24% 75%, 36% 74%, calc(var(--sun-desk-reach) + 8%) 88%, calc(var(--sun-desk-reach) - 8%) 92%);
+}
+
+.garden-moonlight {
+  --moon-color: #a6caff;
+  opacity: calc(var(--moon-strength) * var(--curtain-transmission));
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 29% 25% at 32% 48%, color-mix(in srgb, var(--moon-color) 32%, transparent), transparent),
+    radial-gradient(ellipse 29% 15% at 38% 83%, color-mix(in srgb, var(--moon-color) 23%, transparent), transparent);
+}
+
+.garden-moon-patch {
+  position: absolute;
+  inset: 0;
+  filter: blur(9px);
+}
+
+.garden-moon-patch::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(22% 75%, 36% 75%, 50% 90%, 35% 92%);
+  background: linear-gradient(
+    169deg,
+    transparent 69%,
+    color-mix(in srgb, var(--moon-color) 30%, transparent) 78%,
+    color-mix(in srgb, var(--moon-color) 20%, transparent) 85%,
+    transparent 94%
+  );
 }
 
 .garden-lights {
@@ -977,15 +1150,6 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-.garden-window-switch {
-  position: absolute;
-  left: 7.4%;
-  top: 7.4%;
-  width: 35.8%;
-  height: 34%;
-  border-radius: 4px;
-}
-
 .garden-desk-switch {
   position: absolute;
   left: calc(81.9% + var(--lamp-x));
@@ -1001,20 +1165,17 @@ onBeforeUnmount(() => {
   inset: -10px -4px;
 }
 
-.garden-window-switch:not(:disabled),
 .garden-desk-switch:not(:disabled),
 .garden-downlight:not(:disabled) {
   cursor: pointer;
   pointer-events: auto;
 }
 
-.garden-window-switch:disabled,
 .garden-desk-switch:disabled,
 .garden-downlight:disabled {
   pointer-events: none;
 }
 
-.garden-window-switch:focus-visible,
 .garden-desk-switch:focus-visible,
 .garden-downlight:focus-visible {
   outline: 2px solid rgb(var(--v-theme-primary));

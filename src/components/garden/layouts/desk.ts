@@ -31,7 +31,7 @@ export function deskPosition(index: number, positions: Record<number, DeskPositi
 
 // Coordinates are fractions of the illustration. Shelf lanes follow the plank tops
 // and stop short of the books and ornaments. Desk obstacles describe their footprints.
-const SHELVES = [
+export const SHELVES = [
   {
     y: 0.285,
     spans: [[0.687, 0.96]],

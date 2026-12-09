@@ -4,6 +4,44 @@
 // Dark mode is its own night (moonlight) and does not use this.
 export type DayPart = 'morning' | 'noon' | 'golden' | 'dusk';
 
+export interface OutdoorLighting {
+  brightness: number;
+  saturation: number;
+  hue: number;
+  warmGlow: number;
+  skyColor: string;
+  skyOpacity: number;
+  moonlight: number;
+}
+
+// Outdoor lighting can follow the clock independently of the room and its lamps.
+const OUTDOOR_DAY: OutdoorLighting = {
+  brightness: 1,
+  saturation: 1,
+  hue: 0,
+  warmGlow: 0.38,
+  skyColor: '#bfe5fc',
+  skyOpacity: 0,
+  moonlight: 0,
+};
+
+export const OUTDOOR_NIGHT: OutdoorLighting = {
+  brightness: 0.38,
+  saturation: 1.12,
+  hue: 34,
+  warmGlow: 0,
+  skyColor: '#153781',
+  skyOpacity: 1,
+  moonlight: 1,
+};
+
+export const DESK_DAYLIGHT = {
+  outdoors: OUTDOOR_DAY,
+  sunColor: '#ffe0a2',
+  sunStrength: 1,
+  deskReach: '42%',
+};
+
 export interface Daylight {
   part: DayPart;
   // Sun from the courtyard as "r,g,b", its strength, and its slant: how far left it reaches per unit it drops

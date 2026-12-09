@@ -16,6 +16,7 @@ interface GardenState {
   plants: (GardenPlant | null)[];
   positions: Record<number, DeskPosition>;
   decor: Partial<Record<DecorKey, DeskPosition>>;
+  curtain?: number;
 }
 
 // One shared store for the garden page, backed by local storage.
@@ -33,6 +34,13 @@ export function useGarden() {
   const plants = computed(() => state.value.plants);
   const positions = computed(() => state.value.positions);
   const decor = computed(() => state.value.decor ?? {});
+  const curtain = computed({
+    get: () => {
+      const value = state.value.curtain;
+      return typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
+    },
+    set: (value: number) => (state.value.curtain = value),
+  });
   const placeDecor = (key: DecorKey, position: DeskPosition) => {
     state.value.decor = { ...decor.value, [key]: position };
   };
@@ -62,7 +70,7 @@ export function useGarden() {
     return result;
   };
 
-  return { plants, positions, placePots, decor, placeDecor, plant, clear, water };
+  return { plants, positions, placePots, decor, placeDecor, curtain, plant, clear, water };
 }
 
 // Keep the same seed for the placement preview and the planted seedling.
