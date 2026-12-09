@@ -24,6 +24,7 @@ import { chain, sumBy, uniq } from 'lodash';
 
 export interface LogListProps {
   items: TimeLog[];
+  todayDate: string;
 
   // Current month (1-based) — bounds the date-range filter and resets it on change
   currentMonth: number;
@@ -32,7 +33,7 @@ export interface LogListProps {
   selectedDates?: Date[];
 }
 
-const { items: logItems, selectedDates, currentMonth } = defineProps<LogListProps>();
+const { items: logItems, todayDate, selectedDates, currentMonth } = defineProps<LogListProps>();
 
 // Project focus — two-way synced with Insights + chart through HomeView
 const selectedProject = defineModel<string | null>('selectedProject', { default: null });
@@ -130,7 +131,7 @@ const taskOptions = computed(() => {
 });
 
 // ── Date-range bounds (clamped to the current month) ────────────────────────────
-const monthDate = computed(() => dayjs().month(currentMonth - 1));
+const monthDate = computed(() => dayjs(todayDate).month(currentMonth - 1));
 const monthMin = computed(() => monthDate.value.startOf('month').toDate());
 const monthMax = computed(() => monthDate.value.endOf('month').toDate());
 
@@ -178,14 +179,13 @@ const loggedTimeByDates = computed(() => {
 
   // One table group per day, keyed (and DOM id'd) by its date; each week's days form a block;
   // today's marker is primary
-  const today = dayjs().format(isoDateFormat);
   return groups.map((group) => ({
     ...group,
     key: group.date,
     id: group.date,
     rows: group.tasks,
     block: weekStartOf(group.date),
-    current: group.date === today,
+    current: group.date === todayDate,
   }));
 });
 

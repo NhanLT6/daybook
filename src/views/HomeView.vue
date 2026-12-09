@@ -18,7 +18,7 @@ import type { TimeLog } from '@/interfaces/TimeLog';
 
 import { useDisplay } from 'vuetify';
 
-import { useNow, useStorage } from '@vueuse/core';
+import { useEventListener, useNow, useStorage } from '@vueuse/core';
 
 import dayjs from 'dayjs';
 
@@ -35,7 +35,14 @@ const { logs, forMonth, save, remove: removeLog, addMany: addLogs } = useTimeLog
 const { addProjects, addTasks } = useWorkspace();
 
 const now = useNow({ interval: 60_000 });
-const todayDateStr = computed(() => dayjs(now.value).format('YYYY-MM-DD'));
+const todayDateStr = computed(() => dayjs(now.value).format(isoDateFormat));
+const refreshNow = () => {
+  now.value = new Date();
+};
+useEventListener(window, 'focus', refreshNow);
+useEventListener(document, 'visibilitychange', () => {
+  if (!document.hidden) refreshNow();
+});
 
 const settingsStore = useSettingsStore();
 const notificationCenter = useNotificationCenterStore();
@@ -70,7 +77,7 @@ if (initialDate && settingsStore.lastSelectedDate) {
   const remaining = REMEMBER_DATE_EXPIRY_MS - (Date.now() - settingsStore.lastSelectedDate.savedAt);
   if (remaining > 0) startAutoDeselectTimer(remaining);
 }
-const currentMonth = ref<number>(dayjs().month() + 1); // Convert from 0-based to 1-based
+const currentMonth = ref(dayjs(todayDateStr.value).month() + 1);
 const selectedProject = ref<string | null>(null);
 // Rest of LogList's filter state, lifted here (same pattern as selectedProject) so
 // Insights can compute stats for the logs LogList is actually showing.
@@ -93,9 +100,9 @@ const cloneSeed = ref<CloneSeed | undefined>(undefined);
 let cloneNonce = 0;
 
 // Keep the calendar navigated to the current month for long-running tabs
-watch(todayDateStr, () => {
+watch(todayDateStr, (date) => {
   if (!editingLog.value) {
-    currentMonth.value = dayjs().month() + 1;
+    currentMonth.value = dayjs(date).month() + 1;
   }
 });
 
@@ -113,13 +120,12 @@ const chartCollapsed = useStorage(storageKeys.settings.homeChartCollapsed, false
 
 // Logs for the calendar's current month (ISO 'YYYY-MM'). Assumes current year —
 // matches prior behavior; cross-year navigation would need a year threaded alongside.
-const timeLogs = computed(() =>
-  forMonth(
-    dayjs()
-      .month(currentMonth.value - 1)
-      .format('YYYY-MM'),
-  ),
+const viewedMonth = computed(() =>
+  dayjs(todayDateStr.value)
+    .month(currentMonth.value - 1)
+    .format(yearAndMonthFormat),
 );
+const timeLogs = computed(() => forMonth(viewedMonth.value));
 
 const dateBounds = computed(() => computeDateBounds(dateRangeModel.value));
 const hasActiveFilter = computed(
@@ -288,6 +294,7 @@ const importCsv = async (file?: File) => {
       <!-- Mobile: compact week strip chart driven by calendar selection -->
       <MobileWeekChart
         v-if="smAndDown"
+        :today-date="todayDateStr"
         :time-logs="timeLogs"
         :selected-dates="selectedDates"
         :current-month="currentMonth"
@@ -298,6 +305,7 @@ const importCsv = async (file?: File) => {
         <!-- Desktop: full month bar chart as the card's header section -->
         <WorkTimeBarChart
           v-if="!smAndDown"
+          :today-date="todayDateStr"
           :current-month="currentMonth"
           :selected-project="selectedProject"
           :collapsed="chartCollapsed"
@@ -341,6 +349,7 @@ const importCsv = async (file?: File) => {
         <LogList
           class="flex-grow-1"
           :items="timeLogs"
+          :today-date="todayDateStr"
           :current-month="currentMonth"
           :selected-dates="selectedDates"
           v-model:selected-project="selectedProject"
