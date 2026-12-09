@@ -200,13 +200,12 @@ const onSave = handleSubmit((values) => {
     if (!isTaskExisting) void addTasks([{ title: task, project: values.project! } satisfies Task]);
   }
 
-  // Use current parent selectedDates so vee-validate stays in sync when the
-  // remember-last-date feature keeps the parent value unchanged after save.
+  // Keep vee-validate in sync when the parent selection stays the same after save.
   resetForm({ values: { ...emptyLog, selectedDates: selectedDates.value } });
 }, scrollToFirstError);
 
 const onCancel = () => {
-  resetForm({ values: emptyLog });
+  resetForm({ values: { ...emptyLog, selectedDates: selectedDates.value } });
   emit('cancel');
 };
 

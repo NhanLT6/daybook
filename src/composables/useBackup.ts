@@ -41,6 +41,7 @@ function backedUpSettings() {
     useDefaultTasks: refs.useDefaultTasks,
     useCategories: refs.useCategories,
     rememberLastSelectedDate: refs.rememberLastSelectedDate,
+    autoSelectToday: refs.autoSelectToday,
     showGarden: refs.showGarden,
     backgroundUrl: refs.backgroundUrl,
     backgroundImageMode: refs.backgroundImageMode,

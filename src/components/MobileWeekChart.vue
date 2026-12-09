@@ -13,6 +13,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { chain, sumBy } from 'lodash';
 
 const props = defineProps<{
+  todayDate: string;
   timeLogs: TimeLog[];
   selectedDates: Date[];
   currentMonth: number; // 1-based
@@ -30,13 +31,11 @@ const referenceDate = computed(() => {
   if (first && dayjs(first).month() + 1 === props.currentMonth) {
     return dayjs(first);
   }
-  const today = dayjs();
+  const today = dayjs(props.todayDate);
   if (today.month() + 1 === props.currentMonth) {
     return today;
   }
-  return dayjs()
-    .month(props.currentMonth - 1)
-    .date(1);
+  return today.month(props.currentMonth - 1).startOf('month');
 });
 
 // Build the 7-day window starting from the user-configured first day of week.
@@ -54,8 +53,6 @@ const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']; // index = dayjs .day()
 const dayLabels = computed(() => weekDays.value.map((d) => DAY_LETTERS[d.day()]));
 
 // Per-day stacked segment data.
-const todayStr = dayjs().format(isoDateFormat);
-
 const dayData = computed(() =>
   weekDays.value.map((day) => {
     const dateStr = day.format(isoDateFormat);
@@ -72,7 +69,7 @@ const dayData = computed(() =>
 
     return {
       dateStr,
-      isToday: dateStr === todayStr,
+      isToday: dateStr === props.todayDate,
       totalDuration: sumBy(segments, (s) => s.duration ?? 0),
       segments,
     };

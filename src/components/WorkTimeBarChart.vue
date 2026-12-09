@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, toRefs, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import { useDailyTarget } from '@/composables/useDailyTarget';
 import { useProjectColors } from '@/composables/useProjectColors';
@@ -54,14 +54,13 @@ const segmentBorder = computed(() => ({
 
 // Component props
 const props = defineProps<{
+  todayDate: string;
   currentMonth?: number; // 1-based month, default to current month
   timeLogs?: TimeLog[]; // External time logs for reactivity
   selectedProject?: string | null;
   // Folds the chart away under the header (Home's Logs toolbar owns the toggle)
   collapsed?: boolean;
 }>();
-
-const { currentMonth } = toRefs(props);
 
 const chartCanvas = ref<HTMLCanvasElement>();
 let chartInstance: Chart | null = null;
@@ -72,7 +71,11 @@ const settingsStore = useSettingsStore();
 const { targetMinutes, isOffDay } = useDailyTarget();
 
 // Reactive computed properties for chart data
-const selectedMonth = computed(() => dayjs().month((currentMonth?.value ?? dayjs().month() + 1) - 1));
+const today = computed(() => dayjs(props.todayDate));
+const selectedMonthKey = computed(() =>
+  today.value.month((props.currentMonth ?? today.value.month() + 1) - 1).format(yearAndMonthFormat),
+);
+const selectedMonth = computed(() => dayjs(selectedMonthKey.value));
 
 const daysInMonth = computed(() =>
   Array.from({ length: selectedMonth.value.daysInMonth() }, (_, i) =>
@@ -82,7 +85,7 @@ const daysInMonth = computed(() =>
 
 // Get time logs from the repo (reactive to month changes)
 const { forMonth } = useTimeLogs();
-const monthLogs = computed(() => forMonth(selectedMonth.value.format(yearAndMonthFormat)));
+const monthLogs = computed(() => forMonth(selectedMonthKey.value));
 
 // Use external timeLogs prop if provided, otherwise use the repo's month logs
 const timeLogs = computed(() => props.timeLogs ?? monthLogs.value);
@@ -91,26 +94,24 @@ const timeLogs = computed(() => props.timeLogs ?? monthLogs.value);
 const taskBreakdown = useTaskBreakdown(timeLogs, () => props.selectedProject ?? null);
 
 // Header stats — only shown when viewing the current month
-const isCurrentMonth = computed(() => (currentMonth?.value ?? dayjs().month() + 1) === dayjs().month() + 1);
-
-const todayStr = computed(() => dayjs().format(isoDateFormat));
+const isCurrentMonth = computed(() => today.value.isSame(selectedMonth.value, 'month'));
 
 const weekStartDate = computed(() => {
-  const today = dayjs();
-  const diff = (today.day() - settingsStore.firstDayOfWeek + 7) % 7;
-  return today.subtract(diff, 'day').startOf('day');
+  const diff = (today.value.day() - settingsStore.firstDayOfWeek + 7) % 7;
+  return today.value.subtract(diff, 'day');
 });
 
 const todayMinutes = computed(() =>
-  timeLogs.value.filter((log) => log.date === todayStr.value).reduce((sum, log) => sum + (log.duration ?? 0), 0),
+  timeLogs.value.filter((log) => log.date === props.todayDate).reduce((sum, log) => sum + (log.duration ?? 0), 0),
 );
 
 const thisWeekMinutes = computed(() => {
   const weekStart = weekStartDate.value;
+  const dayEnd = today.value.endOf('day');
   return timeLogs.value
     .filter((log) => {
       const d = dayjs(log.date, isoDateFormat);
-      return d.isValid() && !d.isBefore(weekStart) && !d.isAfter(dayjs().endOf('day'));
+      return d.isValid() && !d.isBefore(weekStart) && !d.isAfter(dayEnd);
     })
     .reduce((sum, log) => sum + (log.duration ?? 0), 0);
 });
@@ -263,7 +264,7 @@ const offDayOutline: Plugin<'bar'> = {
 };
 
 // Today's column (current month only): its day number gets the calendar's today ring
-const todayIndex = computed(() => (isCurrentMonth.value ? dayjs().date() - 1 : -1));
+const todayIndex = computed(() => (isCurrentMonth.value ? today.value.date() - 1 : -1));
 
 const TODAY_RING_RADIUS = 9;
 const TICK_PADDING = 6;

@@ -18,7 +18,7 @@ import type { TimeLog } from '@/interfaces/TimeLog';
 
 import { useDisplay } from 'vuetify';
 
-import { useNow, useStorage } from '@vueuse/core';
+import { useEventListener, useNow, useStorage } from '@vueuse/core';
 
 import dayjs from 'dayjs';
 
@@ -35,42 +35,57 @@ const { logs, forMonth, save, remove: removeLog, addMany: addLogs } = useTimeLog
 const { addProjects, addTasks } = useWorkspace();
 
 const now = useNow({ interval: 60_000 });
-const todayDateStr = computed(() => dayjs(now.value).format('YYYY-MM-DD'));
+const todayDateStr = computed(() => dayjs(now.value).format(isoDateFormat));
+const refreshNow = () => {
+  now.value = new Date();
+};
+useEventListener(window, 'focus', refreshNow);
+useEventListener(document, 'visibilitychange', () => {
+  if (!document.hidden) refreshNow();
+});
 
 const settingsStore = useSettingsStore();
 const notificationCenter = useNotificationCenterStore();
 
-const readRememberedDate = () =>
-  getRememberedDate(settingsStore.lastSelectedDate, settingsStore.rememberLastSelectedDate);
+const selectedDateOverride = ref<Date[] | null>(null);
+const selectedDates = computed<Date[]>({
+  get: () => selectedDateOverride.value ?? (settingsStore.autoSelectToday ? [dayjs(todayDateStr.value).toDate()] : []),
+  set: (dates) => {
+    selectedDateOverride.value = dates;
+  },
+});
 
 let autoDeselectTimer: ReturnType<typeof setTimeout> | null = null;
 
-const startAutoDeselectTimer = (delayMs: number) => {
-  if (autoDeselectTimer) clearTimeout(autoDeselectTimer);
+const resetSelectedDates = () => {
+  if (autoDeselectTimer !== null) clearTimeout(autoDeselectTimer);
+  autoDeselectTimer = null;
+
+  const stored = settingsStore.lastSelectedDate;
+  const nowMs = Date.now();
+  const remembered = getRememberedDate(stored, settingsStore.rememberLastSelectedDate, nowMs);
+  selectedDateOverride.value = remembered ? [remembered] : null;
+  if (!remembered || !stored) return;
+
+  const rememberedSelection = selectedDateOverride.value;
   autoDeselectTimer = setTimeout(() => {
-    selectedDates.value = [];
-    settingsStore.lastSelectedDate = null;
+    // A selection made after the remembered date was restored belongs to the current entry.
+    if (selectedDateOverride.value === rememberedSelection) selectedDateOverride.value = null;
+    if (settingsStore.lastSelectedDate === stored) settingsStore.lastSelectedDate = null;
     autoDeselectTimer = null;
-  }, delayMs);
+  }, stored.savedAt + REMEMBER_DATE_EXPIRY_MS - nowMs);
 };
 
 onUnmounted(() => {
-  if (autoDeselectTimer) clearTimeout(autoDeselectTimer);
+  if (autoDeselectTimer !== null) clearTimeout(autoDeselectTimer);
 });
 
 onMounted(() => {
   insightsDrawerOpen.value = false; // never auto-reopen when returning to Home
 });
 
-const initialDate = readRememberedDate();
-const selectedDates = ref<Date[]>(initialDate ? [initialDate] : []);
-
-// Resume the auto-deselect timer for remaining window when loading a remembered date
-if (initialDate && settingsStore.lastSelectedDate) {
-  const remaining = REMEMBER_DATE_EXPIRY_MS - (Date.now() - settingsStore.lastSelectedDate.savedAt);
-  if (remaining > 0) startAutoDeselectTimer(remaining);
-}
-const currentMonth = ref<number>(dayjs().month() + 1); // Convert from 0-based to 1-based
+resetSelectedDates();
+const currentMonth = ref(dayjs(todayDateStr.value).month() + 1);
 const selectedProject = ref<string | null>(null);
 // Rest of LogList's filter state, lifted here (same pattern as selectedProject) so
 // Insights can compute stats for the logs LogList is actually showing.
@@ -93,9 +108,9 @@ const cloneSeed = ref<CloneSeed | undefined>(undefined);
 let cloneNonce = 0;
 
 // Keep the calendar navigated to the current month for long-running tabs
-watch(todayDateStr, () => {
+watch(todayDateStr, (date) => {
   if (!editingLog.value) {
-    currentMonth.value = dayjs().month() + 1;
+    currentMonth.value = dayjs(date).month() + 1;
   }
 });
 
@@ -113,13 +128,12 @@ const chartCollapsed = useStorage(storageKeys.settings.homeChartCollapsed, false
 
 // Logs for the calendar's current month (ISO 'YYYY-MM'). Assumes current year —
 // matches prior behavior; cross-year navigation would need a year threaded alongside.
-const timeLogs = computed(() =>
-  forMonth(
-    dayjs()
-      .month(currentMonth.value - 1)
-      .format('YYYY-MM'),
-  ),
+const viewedMonth = computed(() =>
+  dayjs(todayDateStr.value)
+    .month(currentMonth.value - 1)
+    .format(yearAndMonthFormat),
 );
+const timeLogs = computed(() => forMonth(viewedMonth.value));
 
 const dateBounds = computed(() => computeDateBounds(dateRangeModel.value));
 const hasActiveFilter = computed(
@@ -141,6 +155,7 @@ const onMonthChanged = (month: number) => {
 // Logs
 
 const saveBulkLogs = async (incoming: TimeLog[]) => {
+  const isSingleCreate = !editingLog.value && incoming.length === 1;
   let addedCount = 0;
   let updatedCount = 0;
   const existingIds = new Set(logs.value.map((l) => l.id));
@@ -160,25 +175,17 @@ const saveBulkLogs = async (incoming: TimeLog[]) => {
     notificationCenter.success(addedCount === 1 ? 'Log added' : `${addedCount} logs added`);
   }
 
-  const isSingleCreate = !editingLog.value && incoming.length === 1;
-  if (settingsStore.rememberLastSelectedDate && isSingleCreate && selectedDates.value[0]) {
-    settingsStore.lastSelectedDate = { date: selectedDates.value[0].toISOString(), savedAt: Date.now() };
-    startAutoDeselectTimer(REMEMBER_DATE_EXPIRY_MS);
-  } else {
-    if (autoDeselectTimer) {
-      clearTimeout(autoDeselectTimer);
-      autoDeselectTimer = null;
-    }
-    settingsStore.lastSelectedDate = null;
-    selectedDates.value = [];
-  }
+  settingsStore.lastSelectedDate =
+    settingsStore.rememberLastSelectedDate && isSingleCreate
+      ? { date: dayjs(incoming[0].date).toISOString(), savedAt: Date.now() }
+      : null;
   editingLog.value = undefined;
+  resetSelectedDates();
 };
 
 const onBulkCancel = () => {
-  const remembered = readRememberedDate();
-  selectedDates.value = remembered ? [remembered] : [];
   editingLog.value = undefined;
+  resetSelectedDates();
 };
 
 const onEditLog = (log: TimeLog) => {
@@ -288,6 +295,7 @@ const importCsv = async (file?: File) => {
       <!-- Mobile: compact week strip chart driven by calendar selection -->
       <MobileWeekChart
         v-if="smAndDown"
+        :today-date="todayDateStr"
         :time-logs="timeLogs"
         :selected-dates="selectedDates"
         :current-month="currentMonth"
@@ -298,6 +306,7 @@ const importCsv = async (file?: File) => {
         <!-- Desktop: full month bar chart as the card's header section -->
         <WorkTimeBarChart
           v-if="!smAndDown"
+          :today-date="todayDateStr"
           :current-month="currentMonth"
           :selected-project="selectedProject"
           :collapsed="chartCollapsed"
@@ -341,6 +350,7 @@ const importCsv = async (file?: File) => {
         <LogList
           class="flex-grow-1"
           :items="timeLogs"
+          :today-date="todayDateStr"
           :current-month="currentMonth"
           :selected-dates="selectedDates"
           v-model:selected-project="selectedProject"
