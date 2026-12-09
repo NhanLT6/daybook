@@ -380,6 +380,14 @@ const handleImportBackup = async (selected: File | File[] | null): Promise<void>
               hint="After saving a single-date log, that date is pre-selected for your next entry — as long as you continue within 3 minutes. Useful for logging multiple entries in one sitting."
               color="primary"
             />
+
+            <VSwitch
+              v-model="settingsStore.autoSelectToday"
+              label="Auto-select today"
+              persistent-hint
+              hint="Selects today for new logs. A recently remembered date takes priority until it expires."
+              color="primary"
+            />
           </VCardText>
         </VCard>
 

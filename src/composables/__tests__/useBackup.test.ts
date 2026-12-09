@@ -112,6 +112,7 @@ describe('useBackup settings', () => {
     const store = useSettingsStore();
     store.dailyTargetHours = 6;
     store.weekendDays = [6, 0];
+    store.autoSelectToday = true;
     localStorage.setItem('app-theme', 'dark');
     localStorage.setItem('gardenLayout', 'one');
 
@@ -119,7 +120,13 @@ describe('useBackup settings', () => {
     const exported = vi.mocked(saveAs).mock.calls.at(-1)![0] as Blob;
     const json = JSON.parse(new TextDecoder().decode(await readBlob(exported)));
 
-    expect(json.settings).toMatchObject({ dailyTargetHours: 6, weekendDays: [6, 0], showGarden: false, theme: 'dark' });
+    expect(json.settings).toMatchObject({
+      dailyTargetHours: 6,
+      weekendDays: [6, 0],
+      autoSelectToday: true,
+      showGarden: false,
+      theme: 'dark',
+    });
     expect(json.settings).not.toHaveProperty('lastSelectedDate');
     expect(json.settings).not.toHaveProperty('jiraConfig');
     expect(json.settings).not.toHaveProperty('gardenLayout');
@@ -131,6 +138,7 @@ describe('useBackup settings', () => {
     await importWith({
       settings: {
         dailyTargetHours: 5,
+        autoSelectToday: true,
         showGarden: false,
         weekendDays: [6],
         backgroundImageMode: 'tile',
@@ -140,6 +148,7 @@ describe('useBackup settings', () => {
     });
 
     expect(store.dailyTargetHours).toBe(5);
+    expect(store.autoSelectToday).toBe(true);
     expect(store.showGarden).toBe(false);
     expect(store.weekendDays).toEqual([6]);
     expect(store.backgroundImageMode).toBe('tile');

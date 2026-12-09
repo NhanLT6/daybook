@@ -47,36 +47,44 @@ useEventListener(document, 'visibilitychange', () => {
 const settingsStore = useSettingsStore();
 const notificationCenter = useNotificationCenterStore();
 
-const readRememberedDate = () =>
-  getRememberedDate(settingsStore.lastSelectedDate, settingsStore.rememberLastSelectedDate);
+const selectedDateOverride = ref<Date[] | null>(null);
+const selectedDates = computed<Date[]>({
+  get: () => selectedDateOverride.value ?? (settingsStore.autoSelectToday ? [dayjs(todayDateStr.value).toDate()] : []),
+  set: (dates) => {
+    selectedDateOverride.value = dates;
+  },
+});
 
 let autoDeselectTimer: ReturnType<typeof setTimeout> | null = null;
 
-const startAutoDeselectTimer = (delayMs: number) => {
-  if (autoDeselectTimer) clearTimeout(autoDeselectTimer);
+const resetSelectedDates = () => {
+  if (autoDeselectTimer !== null) clearTimeout(autoDeselectTimer);
+  autoDeselectTimer = null;
+
+  const stored = settingsStore.lastSelectedDate;
+  const nowMs = Date.now();
+  const remembered = getRememberedDate(stored, settingsStore.rememberLastSelectedDate, nowMs);
+  selectedDateOverride.value = remembered ? [remembered] : null;
+  if (!remembered || !stored) return;
+
+  const rememberedSelection = selectedDateOverride.value;
   autoDeselectTimer = setTimeout(() => {
-    selectedDates.value = [];
-    settingsStore.lastSelectedDate = null;
+    // A selection made after the remembered date was restored belongs to the current entry.
+    if (selectedDateOverride.value === rememberedSelection) selectedDateOverride.value = null;
+    if (settingsStore.lastSelectedDate === stored) settingsStore.lastSelectedDate = null;
     autoDeselectTimer = null;
-  }, delayMs);
+  }, stored.savedAt + REMEMBER_DATE_EXPIRY_MS - nowMs);
 };
 
 onUnmounted(() => {
-  if (autoDeselectTimer) clearTimeout(autoDeselectTimer);
+  if (autoDeselectTimer !== null) clearTimeout(autoDeselectTimer);
 });
 
 onMounted(() => {
   insightsDrawerOpen.value = false; // never auto-reopen when returning to Home
 });
 
-const initialDate = readRememberedDate();
-const selectedDates = ref<Date[]>(initialDate ? [initialDate] : []);
-
-// Resume the auto-deselect timer for remaining window when loading a remembered date
-if (initialDate && settingsStore.lastSelectedDate) {
-  const remaining = REMEMBER_DATE_EXPIRY_MS - (Date.now() - settingsStore.lastSelectedDate.savedAt);
-  if (remaining > 0) startAutoDeselectTimer(remaining);
-}
+resetSelectedDates();
 const currentMonth = ref(dayjs(todayDateStr.value).month() + 1);
 const selectedProject = ref<string | null>(null);
 // Rest of LogList's filter state, lifted here (same pattern as selectedProject) so
@@ -147,6 +155,7 @@ const onMonthChanged = (month: number) => {
 // Logs
 
 const saveBulkLogs = async (incoming: TimeLog[]) => {
+  const isSingleCreate = !editingLog.value && incoming.length === 1;
   let addedCount = 0;
   let updatedCount = 0;
   const existingIds = new Set(logs.value.map((l) => l.id));
@@ -166,25 +175,17 @@ const saveBulkLogs = async (incoming: TimeLog[]) => {
     notificationCenter.success(addedCount === 1 ? 'Log added' : `${addedCount} logs added`);
   }
 
-  const isSingleCreate = !editingLog.value && incoming.length === 1;
-  if (settingsStore.rememberLastSelectedDate && isSingleCreate && selectedDates.value[0]) {
-    settingsStore.lastSelectedDate = { date: selectedDates.value[0].toISOString(), savedAt: Date.now() };
-    startAutoDeselectTimer(REMEMBER_DATE_EXPIRY_MS);
-  } else {
-    if (autoDeselectTimer) {
-      clearTimeout(autoDeselectTimer);
-      autoDeselectTimer = null;
-    }
-    settingsStore.lastSelectedDate = null;
-    selectedDates.value = [];
-  }
+  settingsStore.lastSelectedDate =
+    settingsStore.rememberLastSelectedDate && isSingleCreate
+      ? { date: dayjs(incoming[0].date).toISOString(), savedAt: Date.now() }
+      : null;
   editingLog.value = undefined;
+  resetSelectedDates();
 };
 
 const onBulkCancel = () => {
-  const remembered = readRememberedDate();
-  selectedDates.value = remembered ? [remembered] : [];
   editingLog.value = undefined;
+  resetSelectedDates();
 };
 
 const onEditLog = (log: TimeLog) => {

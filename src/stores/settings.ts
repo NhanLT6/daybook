@@ -100,6 +100,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const useCategories = useStorage(storageKeys.settings.useCategories, false);
 
   const rememberLastSelectedDate = useStorage(storageKeys.settings.rememberLastSelectedDate, false);
+  const autoSelectToday = useStorage(storageKeys.settings.autoSelectToday, false);
   // Hiding the garden only stops rendering it; plants stay in their own storage
   const showGarden = useStorage(storageKeys.settings.showGarden, false);
   const lastSelectedDate = useStorage<RememberedDate | null>(storageKeys.settings.lastSelectedDate, null, undefined, {
@@ -169,6 +170,7 @@ export const useSettingsStore = defineStore('settings', () => {
     useDefaultTasks,
     useCategories,
     rememberLastSelectedDate,
+    autoSelectToday,
     showGarden,
     lastSelectedDate,
     backgroundUrl,
